@@ -1,0 +1,192 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"gide/internal/app"
+	"gide/internal/build"
+	"gide/internal/config"
+	"gide/internal/event"
+	"gide/internal/git"
+	"gide/internal/spring"
+	"gide/internal/ui"
+)
+
+var version = "dev"
+var buildTime = "unknown"
+var newSpringRunner = spring.NewRunner
+var newProjectBuilder = build.New
+
+const shutdownGracePeriod = spring.StopGracePeriod + 30*time.Second
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil && !errors.Is(err, context.Canceled) {
+		fmt.Fprintf(os.Stderr, "gide: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	return runWithUI(ctx, args, stdout, stderr, ui.New)
+}
+
+func runWithUI(ctx context.Context, args []string, stdout, stderr io.Writer, newUI func(string, *event.Bus, ...ui.Option) ui.App) (err error) {
+	options, err := parseArgs(args, stderr)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if options.showVersion {
+		fmt.Fprintf(stdout, "GoIDE %s (built %s)\n", version, buildTime)
+		return nil
+	}
+
+	projectPath, err := resolveProjectPath(options.projectPath)
+	if err != nil {
+		return err
+	}
+
+	settingsPath := options.configPath
+	if settingsPath == "" {
+		settingsPath, err = config.DefaultPath()
+		if err != nil {
+			return err
+		}
+	}
+	settingsStore := config.NewJSONStore(settingsPath)
+	settings, loadErr := settingsStore.Load(ctx)
+	if loadErr != nil {
+		fmt.Fprintf(stderr, "gide: %v; using default configuration\n", loadErr)
+	}
+	settings = config.AddRecent(settings, projectPath)
+	if err := settingsStore.Save(ctx, settings); err != nil && ctx.Err() == nil {
+		return fmt.Errorf("save configuration: %w", err)
+	}
+
+	for {
+		nextProject, runErr := runProjectSession(ctx, projectPath, settingsStore, settings, newUI)
+		if runErr != nil || nextProject == "" {
+			return runErr
+		}
+		projectPath = nextProject
+		settings, loadErr = settingsStore.Load(ctx)
+		if loadErr != nil {
+			fmt.Fprintf(stderr, "gide: %v; using default configuration\n", loadErr)
+		}
+		settings = config.AddRecent(settings, projectPath)
+		if err := settingsStore.Save(ctx, settings); err != nil {
+			return fmt.Errorf("save recent projects: %w", err)
+		}
+	}
+}
+
+func runProjectSession(ctx context.Context, projectPath string, settingsStore config.Store, settings config.Config, newUI func(string, *event.Bus, ...ui.Option) ui.App) (nextProject string, runErr error) {
+	bus := event.New(64)
+	projectEvents, err := bus.Subscribe(context.Background(), event.ProjectOpened)
+	if err != nil {
+		return "", err
+	}
+	defer projectEvents.Unsubscribe()
+	languageServer := newLanguageServer(projectPath)
+	gitService := git.NewService(func(progress git.OperationProgress) {
+		_ = bus.Publish(ctx, event.Event{Type: event.GitOperationProgress, Payload: progress})
+	})
+	runner, runnerErr := newSpringRunner(projectPath, func(line string) {
+		_ = bus.Publish(ctx, event.Event{Type: event.RunOutput, Payload: line})
+	}, func(state spring.RunState) {
+		_ = bus.Publish(ctx, event.Event{Type: event.RunStateChanged, Payload: state})
+	})
+	runConfigStore := config.NewRunConfigStore(settingsStore, projectPath)
+	builder, builderErr := newProjectBuilder(projectPath)
+	userInterface := newUI(filepath.Base(projectPath), bus,
+		ui.WithLanguageServer(languageServer),
+		ui.WithGitService(gitService, projectPath),
+		ui.WithRunner(runner, runConfigStore, projectPath),
+		ui.WithSettings(settingsStore, settings, projectPath, nil),
+		ui.WithBuilder(builder, projectPath, builderErr),
+		ui.WithProjectInitializer(spring.NewInitializer(), projectPath),
+	)
+	if runnerErr != nil {
+		runner = nil
+	}
+	lifecycle := app.NewLifecycle(
+		app.NamedService{Name: "UI", Service: userInterface},
+		app.NamedService{Name: "Spring Boot runner", Service: runner},
+		app.NamedService{Name: "JDT-LS", Service: languageServer},
+	)
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGracePeriod)
+		defer cancel()
+		err = errors.Join(err, lifecycle.Close(shutdownCtx))
+		err = errors.Join(err, bus.Close(shutdownCtx))
+		runErr = errors.Join(runErr, err)
+	}()
+
+	runErr = userInterface.Run(ctx)
+	select {
+	case notification := <-projectEvents.Events:
+		path, ok := notification.Payload.(string)
+		if !ok || path == "" {
+			return "", errors.Join(runErr, errors.New("project open event has no path"))
+		}
+		nextProject, err = resolveProjectPath(path)
+		if err != nil {
+			return "", errors.Join(runErr, err)
+		}
+	default:
+	}
+	return nextProject, runErr
+}
+
+type options struct {
+	projectPath string
+	configPath  string
+	showVersion bool
+}
+
+func parseArgs(args []string, stderr io.Writer) (options, error) {
+	flags := flag.NewFlagSet("gide", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	showVersion := flags.Bool("version", false, "print the GoIDE version")
+	configPath := flags.String("config", "", "configuration JSON path")
+	if err := flags.Parse(args); err != nil {
+		return options{}, err
+	}
+	if flags.NArg() > 1 {
+		return options{}, errors.New("usage: gide [project path]")
+	}
+	projectPath := "."
+	if flags.NArg() == 1 {
+		projectPath = flags.Arg(0)
+	}
+	return options{projectPath: projectPath, configPath: *configPath, showVersion: *showVersion}, nil
+}
+
+func resolveProjectPath(path string) (string, error) {
+	absolutePath, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("resolve project path: %w", err)
+	}
+	info, err := os.Stat(absolutePath)
+	if err != nil {
+		return "", fmt.Errorf("open project: %w", err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("project path is not a directory: %s", absolutePath)
+	}
+	return absolutePath, nil
+}

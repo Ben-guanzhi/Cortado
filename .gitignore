@@ -1,0 +1,6 @@
+# Build outputs and local tool/temp artifacts
+dist/
+dist-stage12/
+.tmp/
+*.exe
+*.dll

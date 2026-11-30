@@ -1,0 +1,96 @@
+package ui
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
+
+	"gide/internal/config"
+	"gide/internal/event"
+	"gide/internal/ui/theme"
+)
+
+func TestIDEThemeCycleRepaintsAndPersists(t *testing.T) {
+	bus := event.New(16)
+	defer bus.Close(context.Background())
+	store := config.NewJSONStore(filepath.Join(t.TempDir(), "config.json"))
+	settings := config.Defaults()
+	settings.Theme = "Light"
+	settings.ThemeColors = map[string]string{"keyword": "#123456"}
+	application, screen := simulationIDEApplication(t)
+	ide := newIDE("spring-app", bus, application, WithSettings(store, settings, t.TempDir(), nil))
+	application.SetRoot(ide.pages, true).SetFocus(ide.fileTree).SetInputCapture(ide.routeInput)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- ide.Run(ctx) }()
+	waitForRunning(t, ide.terminal)
+	if ide.colors.Name != "Light" {
+		t.Fatalf("initial theme = %#v", ide.colors)
+	}
+	editor := ide.activeEditor.Primitive().(interface{ GetBackgroundColor() tcell.Color })
+	if editor.GetBackgroundColor() != ide.colors.Colors[theme.Background] {
+		t.Fatal("initial editor theme was not applied")
+	}
+	screen.InjectKey(tcell.KeyF10, 0, tcell.ModNone)
+	waitForState(t, ide, func() bool { return ide.colors.Name == "IDEA" })
+	if editor.GetBackgroundColor() != ide.colors.Colors[theme.Background] {
+		t.Fatal("editor theme was not repainted")
+	}
+	tree := ide.fileTree.(*tview.TreeView)
+	if tree.GetBackgroundColor() != ide.colors.Colors[theme.Background] {
+		t.Fatal("file tree theme was not repainted")
+	}
+	loaded, err := store.Load(context.Background())
+	if err != nil || loaded.Theme != "IDEA" {
+		t.Fatalf("saved theme = %#v, %v", loaded, err)
+	}
+	screen.InjectKey(tcell.KeyF10, 0, tcell.ModNone)
+	waitForState(t, ide, func() bool { return ide.colors.Name == "Dark" })
+	screen.InjectKey(tcell.KeyCtrlC, 0, tcell.ModNone)
+	if err := receiveResult(t, result); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIDERecentProjectsAndInvalidKeymapFallback(t *testing.T) {
+	project := t.TempDir()
+	bus := event.New(16)
+	defer bus.Close(context.Background())
+	settings := config.Defaults()
+	settings.RecentProjects = []string{project}
+	settings.Keymap = map[string]string{"Save": "Ctrl+G"}
+	application, screen := simulationIDEApplication(t)
+	ide := newIDE("spring-app", bus, application, WithSettings(nil, settings, project, nil))
+	application.SetRoot(ide.pages, true).SetFocus(ide.fileTree).SetInputCapture(ide.routeInput)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- ide.Run(ctx) }()
+	waitForRunning(t, ide.terminal)
+	if !strings.Contains(ide.statusState.Notice, "using defaults") {
+		t.Fatalf("notice = %q", ide.statusState.Notice)
+	}
+	screen.InjectKey(tcell.KeyCtrlO, 0, tcell.ModNone)
+	waitForState(t, ide, func() bool { return ide.presenter.IsActive() })
+	if err := ide.terminal.queueUpdate(ctx, func() {
+		_, page := ide.pages.GetFrontPage()
+		frame := page.(*tview.Flex)
+		list := frame.GetItem(1).(*tview.List)
+		if list.GetItemCount() != 1 {
+			t.Errorf("recent project count = %d", list.GetItemCount())
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	screen.InjectKey(tcell.KeyEscape, 0, tcell.ModNone)
+	waitForState(t, ide, func() bool { return !ide.presenter.IsActive() })
+	screen.InjectKey(tcell.KeyCtrlC, 0, tcell.ModNone)
+	if err := receiveResult(t, result); err != nil {
+		t.Fatal(err)
+	}
+}
