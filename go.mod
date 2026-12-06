@@ -2,7 +2,7 @@ module gide
 
 go 1.22.1
 
-toolchain go1.22.12
+toolchain go1.27.4
 
 require (
 	github.com/alexaandru/go-sitter-forest/java v1.9.5
