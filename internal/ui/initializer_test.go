@@ -168,7 +168,7 @@ func waitForFrontTitle(t *testing.T, ide *IDE, title string) {
 			if items == 0 {
 				return
 			}
-			if form, ok := frame.GetItem(items-1).(*tview.Form); ok && form.GetTitle() == title {
+			if form, ok := frame.GetItem(items - 1).(*tview.Form); ok && form.GetTitle() == title {
 				matched = true
 			}
 		})
