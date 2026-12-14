@@ -201,8 +201,10 @@ func (a *IDE) Run(ctx context.Context) error {
 	a.startThemeEvents()
 	a.startBuildEvents()
 	a.startRunEvents()
-	a.startGit()
-	if a.languageServer != nil {
+	if moduleEnabled(a.settingsOptions.config.Modules, "git") {
+		a.startGit()
+	}
+	if a.languageServer != nil && moduleEnabled(a.settingsOptions.config.Modules, "jdtls") {
 		a.applyLSPState(a.languageServer.ActivationState())
 		a.workers.Add(2)
 		go func() {
@@ -214,7 +216,56 @@ func (a *IDE) Run(ctx context.Context) error {
 			a.pollLanguageServer(actionCtx)
 		}()
 	}
+	if a.settingsOptions.store != nil && !a.settingsOptions.config.FirstRunComplete {
+		a.workers.Add(1)
+		go func() {
+			defer a.workers.Done()
+			a.showSetup()
+		}()
+	}
 	return a.terminal.Run(ctx)
+}
+
+// moduleEnabled reports whether a module switch is on; unknown modules
+// default to enabled (fail-open) so configuration problems never break
+// the IDE.
+func moduleEnabled(modules map[string]bool, name string) bool {
+	if modules == nil {
+		return true
+	}
+	enabled, ok := modules[name]
+	return !ok || enabled
+}
+
+// showSetup presents the first-run preferences modal.
+func (a *IDE) showSetup() {
+	selections := modal.SetupSelections{
+		Theme:    a.settingsOptions.config.Theme,
+		Language: a.settingsOptions.config.Language,
+		Modules:  a.settingsOptions.config.Modules,
+	}
+	err := a.terminal.queueUpdate(a.inputCtx, func() {
+		primitive, modalErr := modal.Setup(a.inputCtx, selections, func(result modal.SetupSelections, callbackErr error) {
+			a.presenter.Close()
+			if callbackErr != nil {
+				if !errors.Is(callbackErr, context.Canceled) {
+					a.setNotice(callbackErr)
+				}
+				return
+			}
+			a.applySetup(result)
+		})
+		if modalErr != nil {
+			a.setNotice(modalErr)
+			return
+		}
+		if err := a.presenter.Show(a.inputCtx, primitive); err != nil {
+			a.setNotice(err)
+		}
+	})
+	if err != nil && a.inputCtx.Err() == nil {
+		a.setNotice(err)
+	}
 }
 
 func (a *IDE) Close(ctx context.Context) error {

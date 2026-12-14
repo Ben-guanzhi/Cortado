@@ -16,11 +16,14 @@ import (
 )
 
 type Config struct {
-	Theme          string                        `json:"theme"`
-	ThemeColors    map[string]string             `json:"themeColors,omitempty"`
-	RecentProjects []string                      `json:"recentProjects"`
-	Keymap         map[string]string             `json:"keymap"`
-	RunConfigs     map[string][]spring.RunConfig `json:"runConfigs"`
+	Theme            string                        `json:"theme"`
+	ThemeColors      map[string]string             `json:"themeColors,omitempty"`
+	RecentProjects   []string                      `json:"recentProjects"`
+	Keymap           map[string]string             `json:"keymap"`
+	RunConfigs       map[string][]spring.RunConfig `json:"runConfigs"`
+	Language         string                        `json:"language,omitempty"`
+	Modules          map[string]bool               `json:"modules,omitempty"`
+	FirstRunComplete bool                          `json:"firstRunComplete"`
 }
 
 type Store interface {
@@ -47,7 +50,23 @@ func NewJSONStore(path string) *JSONStore {
 }
 
 func Defaults() Config {
-	return Config{Theme: "Dark", RecentProjects: []string{}, Keymap: map[string]string{}, RunConfigs: map[string][]spring.RunConfig{}}
+	return Config{
+		Theme:          "Dark",
+		RecentProjects: []string{},
+		Keymap:         map[string]string{},
+		RunConfigs:     map[string][]spring.RunConfig{},
+		Language:       "en",
+		Modules:        defaultModules(),
+	}
+}
+
+// defaultModules returns the module enable flags (all on by default).
+func defaultModules() map[string]bool {
+	return map[string]bool{
+		"terminal": true,
+		"git":      true,
+		"jdtls":    true,
+	}
 }
 
 func (s *JSONStore) Load(ctx context.Context) (Config, error) {
@@ -192,6 +211,18 @@ func (c *Config) normalize() error {
 	}
 	if c.Keymap == nil {
 		c.Keymap = map[string]string{}
+	}
+	if c.Language == "" {
+		c.Language = "en"
+	}
+	if c.Modules == nil {
+		c.Modules = defaultModules()
+	} else {
+		for name, enabled := range defaultModules() {
+			if _, ok := c.Modules[name]; !ok {
+				c.Modules[name] = enabled
+			}
+		}
 	}
 	if c.RunConfigs == nil {
 		c.RunConfigs = map[string][]spring.RunConfig{}

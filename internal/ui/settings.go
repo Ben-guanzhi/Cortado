@@ -126,6 +126,65 @@ func (a *IDE) cycleTheme() {
 	}
 }
 
+// applySetup persists the first-run choices and applies the theme when it
+// changed. Remaining preferences (language, module switches) are stored for
+// the corresponding subsystems to honour.
+func (a *IDE) applySetup(result modal.SetupSelections) {
+	if a.settingsOptions.store == nil {
+		a.setNotice(errors.New("configuration store is not available"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(a.inputCtx, 2*time.Second)
+	defer cancel()
+	var updater interface {
+		Update(context.Context, func(*config.Config) error) error
+	}
+	if local, ok := a.settingsOptions.store.(interface {
+		Update(context.Context, func(*config.Config) error) error
+	}); ok {
+		updater = local
+	}
+	themeChanged := !strings.EqualFold(result.Theme, a.settingsOptions.config.Theme)
+	var resolved theme.Theme
+	if themeChanged {
+		var err error
+		resolved, err = theme.Resolve(result.Theme, a.settingsOptions.config.ThemeColors)
+		if err != nil {
+			a.setNotice(fmt.Errorf("apply theme: %w", err))
+			return
+		}
+	}
+	save := func(current *config.Config) error {
+		current.Theme = result.Theme
+		current.Language = result.Language
+		current.Modules = result.Modules
+		current.FirstRunComplete = true
+		return nil
+	}
+	var err error
+	if updater != nil {
+		err = updater.Update(ctx, save)
+	} else {
+		a.settingsOptions.config = saveConfig(a.settingsOptions.config, result)
+		err = a.settingsOptions.store.Save(ctx, a.settingsOptions.config)
+	}
+	if err != nil {
+		a.setNotice(fmt.Errorf("save first-run setup: %w", err))
+		return
+	}
+	if themeChanged {
+		_ = a.router.bus.Publish(a.inputCtx, event.Event{Type: event.ThemeChanged, Payload: resolved})
+	}
+}
+
+func saveConfig(current config.Config, result modal.SetupSelections) config.Config {
+	current.Theme = result.Theme
+	current.Language = result.Language
+	current.Modules = result.Modules
+	current.FirstRunComplete = true
+	return current
+}
+
 func (a *IDE) openProject(path string) {
 	if a.runActive() || a.runStarting || a.buildBusy {
 		a.setNotice(errors.New("stop the application or build before opening another project"))

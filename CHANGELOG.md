@@ -7,6 +7,8 @@
 ## [Unreleased]
 
 ### Added
+- 首启设置页（P2-4）：`modal.Setup`（主题/语言/模块开关），首启自动弹出并落盘
+  `firstRunComplete`；模块开关生效（Git/JDT-LS/终端可关，关闭则不启动对应子系统）
 - 运行配置文件（P2-3）：`.gide/run.json` 项目内团队共享，`internal/runconfig` 读写；
   存在时优先于用户级配置，UI 改动写回项目文件；旧用户配置继续可读（需迁移说明：无）
 - Worktree 管理 UI（P2-2b UI）：`Worktrees`（Ctrl+Shift+W）面板，'a' 添加（路径输入 +

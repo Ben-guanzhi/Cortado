@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -19,6 +20,7 @@ func TestIDEThemeCycleRepaintsAndPersists(t *testing.T) {
 	defer bus.Close(context.Background())
 	store := config.NewJSONStore(filepath.Join(t.TempDir(), "config.json"))
 	settings := config.Defaults()
+	settings.FirstRunComplete = true
 	settings.Theme = "Light"
 	settings.ThemeColors = map[string]string{"keyword": "#123456"}
 	application, screen := simulationIDEApplication(t)
@@ -92,5 +94,35 @@ func TestIDERecentProjectsAndInvalidKeymapFallback(t *testing.T) {
 	screen.InjectKey(tcell.KeyCtrlC, 0, tcell.ModNone)
 	if err := receiveResult(t, result); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestIDERequiresFirstRunSetup(t *testing.T) {
+	bus := event.New(16)
+	defer bus.Close(context.Background())
+	store := config.NewJSONStore(filepath.Join(t.TempDir(), "config.json"))
+	application, screen := simulationIDEApplication(t)
+	ide := newIDE("spring-app", bus, application, WithSettings(store, config.Defaults(), t.TempDir(), nil))
+	application.SetRoot(ide.pages, true).SetFocus(ide.fileTree).SetInputCapture(ide.routeInput)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- ide.Run(ctx) }()
+	waitForState(t, ide, func() bool { return ide.presenter.IsActive() })
+	screen.InjectKey(tcell.KeyEnter, 0, tcell.ModNone)
+	waitForState(t, ide, func() bool { return !ide.presenter.IsActive() })
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		loaded, err := store.Load(context.Background())
+		if err == nil && loaded.FirstRunComplete {
+			if loaded.Theme != "Dark" {
+				t.Fatalf("theme changed unexpectedly: %q", loaded.Theme)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("first-run setup was not persisted")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
