@@ -14,6 +14,8 @@
 - `internal/editor-core` 纯逻辑包：高亮引擎与 HighlightWorker 从
   `internal/ui/editor` 迁出，P1-2；新增 `scripts/lint-boundary.sh`
   视图边界强制（ADR-0006）
+- Search Everywhere（P2-1）：Ctrl+E 统一快速框，文件名/符号/动作三类
+  结果，单输入过滤，Enter 跳转；`modal.QuickPick` 通用组件
 
 ## 版本策略
 

@@ -17,7 +17,7 @@ one executable, one terminal, startup under 300 ms to the first frame.
 
 | Area | Capabilities |
 | --- | --- |
-| Editor | Multi-tab editing, undo/redo, find & replace, multiple selection, tree-sitter highlighting for Java / YAML / Properties / XML, gutter diagnostics |
+| Editor | Multi-tab editing, undo/redo, find & replace, multiple selection, tree-sitter highlighting for Java / YAML / Properties / XML, gutter diagnostics, Search Everywhere quick box (files / symbols / actions, Ctrl+E) |
 | Code intelligence | JDT-LS (completion, definition, references, diagnostics) + Spring Boot language server, bridged over LSP stdio; mounted on demand only for Java projects (ADR-0005) |
 | Spring Boot | Project detection, `application.yml`/`properties` navigation, run configs stored in the config JSON, runner with hot reload |
 | Git | Status in the sidebar and status bar, commit / push / pull via go-git, staging and history views |

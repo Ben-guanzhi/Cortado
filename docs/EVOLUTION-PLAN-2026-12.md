@@ -70,7 +70,7 @@
 
 | # | 改动 | 参照 |
 |---|---|---|
-| P2-1 | **Search Everywhere 式**快速框（TUI 单输入框：文件名/符号/动作三类结果，路由层已有 Action 枚举可直接复用） | OpenIDEA/Lithe |
+| P2-1 ✅ | **Search Everywhere 式**快速框（TUI 单输入框：文件名/符号/动作三类结果，路由层已有 Action 枚举可直接复用）。已实现：`SearchEverywhere` 动作（Ctrl+E），文件索引有界走查 + LSP 符号（服务器就绪时）+ 动作清单，Enter 跳转 / Esc 取消，脏文件走原生未保存对话框。**文件树本身仍是占位实现**（只显示 Git 变更节点），本次未改——搜索是首个真实文件索引来源，后续 P2-2 可复用 `projectFiles` | OpenIDEA/Lithe |
 | P2-2 | Git 补强：stash、`git worktree` 管理（Lithe 的一等公民）、提交图简化视图（终端渲染） | Lithe/Winc |
 | P2-3 | **运行配置文件** `.gide/run.json`（沿用 Winc `.winc/run.json` 思路：项目内可提交、团队共享） | Winc |
 | P2-4 | 首次启动设置页：主题/语言/TUI 尺寸/模块开关（终端、Git、JDT-LS 各可关——Winc 模块禁用思路） | Winc |

@@ -79,6 +79,8 @@ type IDE struct {
 	runStarting        bool
 	runConfigs         []spring.RunConfig
 	mainClasses        []spring.MainClass
+
+	projectRoot string
 }
 
 func New(projectName string, bus *event.Bus, options ...Option) App {
@@ -320,6 +322,8 @@ func (a *IDE) handleAction(action Action) {
 		a.cycleTheme()
 	case RecentProjects:
 		a.showRecentProjects()
+	case SearchEverywhere:
+		a.showSearchEverywhere()
 	default:
 		a.setNotice(errors.New("unknown action"))
 	}
@@ -350,7 +354,7 @@ func (a *IDE) newEditor() *editorui.Component {
 			return a.terminal.queueUpdate(context.Background(), update)
 		}),
 	)
-	component.SetPlaceholder(fmt.Sprintf("Welcome to %s\n\nCtrl+S  Save\nCtrl+F  Search and replace\nCtrl+W  Close\nCtrl+G  Git commit\nCtrl+P  Push / Ctrl+Shift+P  Pull\nCtrl+Shift+B  Switch branch\nCtrl+H  Git history\nCtrl+F9  Build / Ctrl+Shift+F9  Resolve dependencies\nCtrl+R  Run / Ctrl+C  Stop\nCtrl+L  Clear console\nCtrl+N  New Spring Boot project\nF10  Cycle theme\nCtrl+O  Recent projects", a.projectName))
+	component.SetPlaceholder(fmt.Sprintf("Welcome to %s\n\nCtrl+S  Save\nCtrl+F  Search and replace\nCtrl+W  Close\nCtrl+G  Git commit\nCtrl+P  Push / Ctrl+Shift+P  Pull\nCtrl+Shift+B  Switch branch\nCtrl+H  Git history\nCtrl+F9  Build / Ctrl+Shift+F9  Resolve dependencies\nCtrl+R  Run / Ctrl+C  Stop\nCtrl+L  Clear console\nCtrl+N  New Spring Boot project\nF10  Cycle theme\nCtrl+O  Recent projects\nCtrl+E  Search everywhere", a.projectName))
 	component.SetChangedHandler(func(dirty bool) {
 		a.syncDocument(component)
 		a.invalidateDocumentDiagnostics(component.Path())

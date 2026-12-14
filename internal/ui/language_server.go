@@ -37,6 +37,12 @@ func WithLanguageServer(server LanguageServer) Option {
 	return func(ide *IDE) { ide.languageServer = server }
 }
 
+// WithProjectRoot records the opened project directory for the Search
+// Everywhere file index.
+func WithProjectRoot(root string) Option {
+	return func(ide *IDE) { ide.projectRoot = root }
+}
+
 func (a *IDE) activateLanguageServer(ctx context.Context) {
 	err := a.languageServer.Activate(ctx)
 	if err == nil && a.languageServer.ActivationState() == lsp.Failed {

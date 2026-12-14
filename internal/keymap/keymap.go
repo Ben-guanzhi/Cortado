@@ -30,6 +30,7 @@ const (
 	NewProject          Action = "NewProject"
 	CycleTheme          Action = "CycleTheme"
 	RecentProjects      Action = "RecentProjects"
+	SearchEverywhere    Action = "SearchEverywhere"
 )
 
 func (a Action) String() string {
@@ -42,7 +43,7 @@ func (a Action) String() string {
 		ResolveDependencies: "Resolve project dependencies", Run: "Run Spring Boot application",
 		Stop: "Stop Spring Boot application", ClearConsole: "Clear run console",
 		NewProject: "New Spring Boot project", CycleTheme: "Cycle color theme",
-		RecentProjects: "Recent projects",
+		RecentProjects: "Recent projects", SearchEverywhere: "Search everywhere",
 	}
 	if label, ok := labels[a]; ok {
 		return label
@@ -53,7 +54,7 @@ func (a Action) String() string {
 func Actions() []Action {
 	return []Action{Save, Close, Push, Pull, GotoDefinition, Completion, SearchReplace, ToggleTree,
 		Commit, SwitchBranch, History, StageResolved, Build, ResolveDependencies, Run, Stop,
-		ClearConsole, NewProject, CycleTheme, RecentProjects}
+		ClearConsole, NewProject, CycleTheme, RecentProjects, SearchEverywhere}
 }
 
 type Binding struct {
@@ -130,6 +131,7 @@ func Defaults() map[string]Binding {
 	add(NewProject, tcell.KeyCtrlN, 0)
 	add(CycleTheme, tcell.KeyF10, 0)
 	add(RecentProjects, tcell.KeyCtrlO, 0)
+	add(SearchEverywhere, tcell.KeyCtrlE, 0)
 	return bindings
 }
 

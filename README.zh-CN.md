@@ -15,7 +15,7 @@ Cortado 坚持单二进制承诺：一个可执行文件、一个终端、首帧
 
 | 区域 | 能力 |
 | --- | --- |
-| 编辑器 | 多标签、撤销/重做、查找替换、多重选择；Java / YAML / Properties / XML 的 tree-sitter 高亮；装订线诊断 |
+| 编辑器 | 多标签、撤销/重做、查找替换、多重选择；Java / YAML / Properties / XML 的 tree-sitter 高亮；装订线诊断；Search Everywhere 快速框（文件/符号/动作，Ctrl+E） |
 | 代码智能 | JDT-LS（补全、定义、引用、诊断）+ Spring Boot 语言服务器，经 LSP stdio 桥接；仅当项目为 Java 时按需挂载（ADR-0005） |
 | Spring Boot | 项目探测、`application.yml`/`properties` 导航、运行配置（存于配置 JSON）、带热重载的 runner |
 | Git | 侧栏与状态栏的改动状态、go-git 提交/推送/拉取、暂存与历史视图 |

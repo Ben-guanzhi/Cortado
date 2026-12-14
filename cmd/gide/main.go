@@ -114,6 +114,7 @@ func runProjectSession(ctx context.Context, projectPath string, settingsStore co
 	builder, builderErr := newProjectBuilder(projectPath)
 	userInterface := newUI(filepath.Base(projectPath), bus,
 		ui.WithLanguageServer(languageServer),
+		ui.WithProjectRoot(projectPath),
 		ui.WithGitService(gitService, projectPath),
 		ui.WithRunner(runner, runConfigStore, projectPath),
 		ui.WithSettings(settingsStore, settings, projectPath, nil),

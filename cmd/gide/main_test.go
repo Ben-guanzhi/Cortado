@@ -111,8 +111,8 @@ func TestRunPassesEventBusAndLanguageServerToUI(t *testing.T) {
 	if received == nil {
 		t.Fatal("UI did not receive the shared event bus")
 	}
-	if optionCount != 6 {
-		t.Fatalf("UI option count = %d, want 6", optionCount)
+	if optionCount != 7 {
+		t.Fatalf("UI option count = %d, want 7", optionCount)
 	}
 	if err := received.Publish(context.Background(), event.Event{Type: event.ActionRequested}); !errors.Is(err, event.ErrClosed) {
 		t.Fatalf("event bus was not closed: %v", err)

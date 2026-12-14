@@ -34,6 +34,7 @@ const (
 	NewProject          = keymap.NewProject
 	CycleTheme          = keymap.CycleTheme
 	RecentProjects      = keymap.RecentProjects
+	SearchEverywhere    = keymap.SearchEverywhere
 )
 
 type Key struct {
