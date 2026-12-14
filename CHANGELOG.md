@@ -7,6 +7,12 @@
 ## [Unreleased]
 
 ### Added
+- 远端开发协议 v0.1（P3-1，`docs/spec/remote-protocol.md`）：stdio + newline-delimited
+  JSON-RPC 2.0、`remote.` 命名空间、握手顺序（版本不匹配 1001）、方法白名单
+  （file / git / lsp.request 透明转发，未列方法 -32601）、应用级错误码 1001–1004、
+  路径沙箱（`..` 穿越 / 相对路径 / 符号链接逃逸 → 1003）；`internal/remoteproto`
+  提供编解码 + `Server.Dispatch` + `ResolvePath`，conformance 套件以 `net.Pipe`
+  模拟 server 验证七项语义（ADR-0008，远端开发定位修订经人类拍板）
 - CLI 增强（P2-5）：`gide --wait FILE` 单文件编辑器（可作 Git 编辑器）；`gide -` 读 stdin
 - 首启设置页（P2-4）：`modal.Setup`（主题/语言/模块开关），首启自动弹出并落盘
   `firstRunComplete`；模块开关生效（Git/JDT-LS/终端可关，关闭则不启动对应子系统）

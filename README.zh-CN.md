@@ -53,8 +53,9 @@ make release        # 六个目标 + SHA256SUMS（打包需要 runtime.zip）
 
 见 [`docs/EVOLUTION-PLAN-2026-12.md`](docs/EVOLUTION-PLAN-2026-12.md)。摘要：
 先做性能预算与 AI 协作纪律（P0），再做 LSP 按需挂载与编辑器内核解耦（P1），
-然后是 Search-everywhere 与更完整的 Git 体验（P2）。远端开发与自更新已规划、
-未排期（P3/P4）。
+然后是 Search-everywhere 与更完整的 Git 体验（P2）。远端开发（P3）进行中：
+线协议 v0.1（docs/spec/remote-protocol.md）与 conformance 套件已落地，
+客户端/服务端集成（P3-2）随后；自更新已规划、未排期（P4）。
 
 ## 文档
 

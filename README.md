@@ -57,8 +57,10 @@ Run it:
 See [`docs/EVOLUTION-PLAN-2026-12.md`](docs/EVOLUTION-PLAN-2026-12.md). In
 short: performance budgets and AI-collaboration discipline first (P0), then
 on-demand LSP mounting and editor-core decoupling (P1), then search-everywhere
-and richer Git UX (P2). Remote development and in-app updates are planned but
-not scheduled (P3/P4).
+and richer Git UX (P2). Remote development (P3) is in progress: the wire
+protocol v0.1 (docs/spec/remote-protocol.md) with its conformance suite has
+landed; client/server integration (P3-2) follows. In-app updates are planned
+but not scheduled (P4).
 
 ## Documentation
 
