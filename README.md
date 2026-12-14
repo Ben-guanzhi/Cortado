@@ -1,0 +1,77 @@
+# Cortado (gide)
+
+A lightweight, keyboard-first IDE for **Spring Boot** development — a single Go
+binary that boots in a terminal, runs a real editor with tree-sitter syntax
+highlighting, and drives the Eclipse JDT-LS and Spring Boot language servers
+in the background. No Electron, no Java process inside the IDE itself.
+
+> **Cortado** = the product name; **gide** = the binary and Go module name.
+
+## Why
+
+IntelliJ IDEA does Spring Boot well but is heavy; VS Code needs an extension
+festival; vim/neovim need assembly. Cortado keeps the single-binary promise:
+one executable, one terminal, startup under 300 ms to the first frame.
+
+## Features
+
+| Area | Capabilities |
+| --- | --- |
+| Editor | Multi-tab editing, undo/redo, find & replace, multiple selection, tree-sitter highlighting for Java / YAML / Properties / XML, gutter diagnostics |
+| Code intelligence | JDT-LS (completion, definition, references, diagnostics) + Spring Boot language server, bridged over LSP stdio; mounted on demand only for Java projects (ADR-0005) |
+| Spring Boot | Project detection, `application.yml`/`properties` navigation, run configs stored in the config JSON, runner with hot reload |
+| Git | Status in the sidebar and status bar, commit / push / pull via go-git, staging and history views |
+| Terminal | Integrated terminal started at the project root |
+| Configuration | Themes, per-action keymap overrides, recent projects — persisted as JSON |
+| Extensibility | LSP servers are external processes; editor core is a view-free package (`internal/editor-core`) behind the `ui.App` interface for future renderers |
+
+## Requirements
+
+- **Runtime:** a terminal emulator with 256-color support (tmux/screen friendly).
+- **JDK 21+** is required only for the language servers (JDT-LS 1.57.0 ships
+  Java 21 bytecode). The IDE itself is a pure Go binary and never needs Java
+  unless you open a project it detects as Java/Spring.
+
+## Build
+
+```sh
+git clone <repo> Cortado
+cd Cortado
+make build          # host platform binary in dist/<os>-<arch>/gide
+make smoke          # build + automated smoke tests (first frame < 300ms etc.)
+make release        # all six targets + SHA256SUMS (needs runtime.zip for packaging)
+```
+
+Cross-compilation is CGO-based (tree-sitter parsers are statically linked);
+see `RELEASE_CHECKLIST.md` for the per-platform compiler variables.
+
+Run it:
+
+```sh
+./dist/linux-amd64/gide .              # open the current directory
+./dist/linux-amd64/gide -version
+```
+
+## Roadmap
+
+See [`docs/EVOLUTION-PLAN-2026-12.md`](docs/EVOLUTION-PLAN-2026-12.md). In
+short: performance budgets and AI-collaboration discipline first (P0), then
+on-demand LSP mounting and editor-core decoupling (P1), then search-everywhere
+and richer Git UX (P2). Remote development and in-app updates are planned but
+not scheduled (P3/P4).
+
+## Documentation
+
+- [中文 README](README.zh-CN.md)
+- [Evolution plan](docs/EVOLUTION-PLAN-2026-12.md)
+- [Contributing](docs/CONTRIBUTING.md)
+- [Agent rules for AI collaboration](AGENTS.md)
+- [Release checklist](RELEASE_CHECKLIST.md) — packaging, embedded JDT-LS provenance
+
+## License
+
+This project is licensed under the MIT License — see [LICENSE](LICENSE).
+Third-party runtime resources carry their own licenses:
+[`internal/lsp/resources/jdtls/LICENSE`](internal/lsp/resources/jdtls/LICENSE)
+(EPL 2.0) and [`internal/lsp/resources/spring-boot/LICENSE`](internal/lsp/resources/spring-boot/LICENSE)
+(EPL 1.0).

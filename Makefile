@@ -12,7 +12,7 @@ HOST_OS := $(shell $(GO) env GOHOSTOS)
 HOST_ARCH := $(shell $(GO) env GOHOSTARCH)
 export VERSION BUILD_TIME
 
-.PHONY: all build release package check smoke smoke-terminal smoke-lsp clean
+.PHONY: all build release package check smoke smoke-terminal smoke-lsp bench clean
 
 all: build
 
@@ -115,9 +115,13 @@ smoke-lsp:
 	GOWORK=off GOTOOLCHAIN=go1.22.12 $(GO) test -count=1 -timeout 210s -run '^TestRealJDTLSActivationAndNavigation$$' -v ./internal/lsp
 
 check:
+	./scripts/lint-boundary.sh
 	GOWORK=off GOTOOLCHAIN=go1.22.12 $(GO) test -count=1 -timeout 300s ./...
 	GOWORK=off GOTOOLCHAIN=go1.22.12 $(GO) vet ./...
 	GOWORK=off GOTOOLCHAIN=go1.22.12 $(GO) build ./...
+
+bench:
+	@./scripts/perf/bench.sh
 
 clean:
 	rm -rf "$(DIST_DIR)"

@@ -1,0 +1,72 @@
+# Cortado (gide)
+
+面向 **Spring Boot** 开发的轻量键盘优先 IDE —— 一个 Go 单二进制，在终端里启动，
+提供真正的编辑器（tree-sitter 语法高亮），后台桥接 Eclipse JDT-LS 与 Spring Boot
+语言服务器。没有 Electron，IDE 自身不依赖 Java 进程。
+
+> **Cortado** 为产品名；**gide** 为二进制与 Go module 名。
+
+## 定位
+
+IntelliJ IDEA 的 Spring Boot 体验好但重；VS Code 要装配一整套插件；vim 需要拼装。
+Cortado 坚持单二进制承诺：一个可执行文件、一个终端、首帧 300ms 内启动。
+
+## 功能矩阵
+
+| 区域 | 能力 |
+| --- | --- |
+| 编辑器 | 多标签、撤销/重做、查找替换、多重选择；Java / YAML / Properties / XML 的 tree-sitter 高亮；装订线诊断 |
+| 代码智能 | JDT-LS（补全、定义、引用、诊断）+ Spring Boot 语言服务器，经 LSP stdio 桥接；仅当项目为 Java 时按需挂载（ADR-0005） |
+| Spring Boot | 项目探测、`application.yml`/`properties` 导航、运行配置（存于配置 JSON）、带热重载的 runner |
+| Git | 侧栏与状态栏的改动状态、go-git 提交/推送/拉取、暂存与历史视图 |
+| 终端 | 项目根目录启动的集成终端 |
+| 配置 | 主题、按动作的快捷键覆盖、最近项目，JSON 持久化 |
+| 可扩展 | LSP 服务器为外部进程；编辑器纯逻辑收敛在 `internal/editor-core`，UI 收敛在 `ui.App` 之后，为未来的第二渲染绑定留口 |
+
+## 环境要求
+
+- **运行时**：支持 256 色的终端模拟器（tmux/screen 友好）。
+- **仅语言服务器需要 JDK 21+**：JDT-LS 1.57.0 发行 Java 21 字节码。
+  IDE 本身是纯 Go 二进制；只有探测到 Java/Spring 项目时才会拉起 Java 进程。
+
+## 构建
+
+```sh
+git clone <repo> Cortado
+cd Cortado
+make build          # 当前平台二进制 → dist/<os>-<arch>/gide
+make smoke          # 构建 + 自动化冒烟（首帧 < 300ms 等）
+make release        # 六个目标 + SHA256SUMS（打包需要 runtime.zip）
+```
+
+交叉编译基于 CGO（tree-sitter parser 静态编入主二进制）；
+各目标平台编译器变量见 `RELEASE_CHECKLIST.md`。
+
+运行：
+
+```sh
+./dist/linux-amd64/gide .              # 打开当前目录
+./dist/linux-amd64/gide -version
+```
+
+## 路线图
+
+见 [`docs/EVOLUTION-PLAN-2026-12.md`](docs/EVOLUTION-PLAN-2026-12.md)。摘要：
+先做性能预算与 AI 协作纪律（P0），再做 LSP 按需挂载与编辑器内核解耦（P1），
+然后是 Search-everywhere 与更完整的 Git 体验（P2）。远端开发与自更新已规划、
+未排期（P3/P4）。
+
+## 文档
+
+- [English README](README.md)
+- [演进计划](docs/EVOLUTION-PLAN-2026-12.md)
+- [贡献指南](docs/CONTRIBUTING.md)
+- [AI 协作规则](AGENTS.md)
+- [发布检查清单](RELEASE_CHECKLIST.md) —— 打包、内嵌 JDT-LS 来源
+
+## 许可证
+
+本项目采用 MIT 许可证，见 [LICENSE](LICENSE)。
+随包第三方运行资源各自携带许可证：
+[`internal/lsp/resources/jdtls/LICENSE`](internal/lsp/resources/jdtls/LICENSE)（EPL 2.0）
+与 [`internal/lsp/resources/spring-boot/LICENSE`](internal/lsp/resources/spring-boot/LICENSE)（EPL 1.0）。
