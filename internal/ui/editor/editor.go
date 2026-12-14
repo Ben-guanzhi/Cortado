@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/rivo/tview"
 	"github.com/rivo/uniseg"
 
 	"gide/internal/event"
@@ -41,7 +40,7 @@ type Editor interface {
 	Close(ctx context.Context) error
 	IsDirty() bool
 	CursorPosition() Position
-	Primitive() tview.Primitive
+	Primitive() Primitive
 }
 
 type Updater func(func()) error
@@ -187,7 +186,7 @@ func (c *Component) Close(ctx context.Context) error {
 	worker := c.worker
 	c.worker = nil
 	c.mu.Unlock()
-	worker.stop()
+	worker.Stop()
 	return ctx.Err()
 }
 
@@ -213,7 +212,7 @@ func (c *Component) SetTheme(colors theme.Theme) {
 	c.view.SetTheme(colors)
 }
 
-func (c *Component) Primitive() tview.Primitive {
+func (c *Component) Primitive() Primitive {
 	return c.view
 }
 
@@ -464,21 +463,13 @@ func (c *Component) scheduleHighlight(text string) {
 		c.worker = worker
 	}
 	language := languageForPath(path)
-	request := highlightRequest{
-		context:  ctx,
-		version:  version,
-		language: language,
-		source:   []byte(text),
-		disabled: language == "" || len(text) > maxHighlightSize,
-	}
-	select {
-	case <-worker.requests:
-	default:
-	}
-	select {
-	case worker.requests <- request:
-	case <-ctx.Done():
-	}
+	worker.Request(highlightRequest{
+		Context:  ctx,
+		Version:  version,
+		Language: language,
+		Source:   []byte(text),
+		Disabled: language == "" || len(text) > maxHighlightSize,
+	})
 	c.mu.Unlock()
 }
 
@@ -496,15 +487,15 @@ func (c *Component) applyHighlight(result highlightResult, version uint64, err e
 				c.onError(err)
 			}
 		} else {
-			if len(c.highlightLines) != len(result.lines) {
-				c.highlightLines = make([]highlightLine, len(result.lines))
-				for row := range result.lines {
-					result.changed[row] = true
+			if len(c.highlightLines) != len(result.Lines) {
+				c.highlightLines = make([]highlightLine, len(result.Lines))
+				for row := range result.Lines {
+					result.Changed[row] = true
 				}
 			}
-			for row, changed := range result.changed {
-				if changed && row < len(result.lines) {
-					c.highlightLines[row] = result.lines[row]
+			for row, changed := range result.Changed {
+				if changed && row < len(result.Lines) {
+					c.highlightLines[row] = result.Lines[row]
 				}
 			}
 		}

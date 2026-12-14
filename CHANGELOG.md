@@ -9,3 +9,17 @@
 ### Added
 - EVOLVE-BASELINE（B1–B8）基线对齐（P6 / P7）
 - 既有功能集：见 README 与项目文档
+- 非 Java 会话按需挂载语言服务器（ADR-0005）：探测非 Java 项目时不启动
+  JDT-LS，状态栏显示 `Java off`
+- `internal/editor-core` 纯逻辑包：高亮引擎与 HighlightWorker 从
+  `internal/ui/editor` 迁出，P1-2；新增 `scripts/lint-boundary.sh`
+  视图边界强制（ADR-0006）
+
+## 版本策略
+
+- 遵循 [语义化版本](https://semver.org/lang/zh-CN/)：MAJOR 用于不兼容的范围修订
+  （如 ADR-0002 边界变化），MINOR 向后兼容的新功能，PATCH 为修复；
+- 用户可见变更一律先入 `[Unreleased]`，发版时迁入 `## [x.y.z]` 并同步打 tag
+  （流程见 `RELEASE_CHECKLIST.md`）；
+- 配置结构变更必须向后兼容读旧配置；破坏兼容时同版本升 MAJOR 并在 CHANGELOG 写明迁移步骤；
+- 性能预算调值不走版本号，走 `docs/DECISIONS/` 的 ADR。
