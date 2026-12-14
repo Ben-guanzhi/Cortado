@@ -7,6 +7,8 @@
 ## [Unreleased]
 
 ### Added
+- 运行配置文件（P2-3）：`.gide/run.json` 项目内团队共享，`internal/runconfig` 读写；
+  存在时优先于用户级配置，UI 改动写回项目文件；旧用户配置继续可读（需迁移说明：无）
 - Worktree 管理 UI（P2-2b UI）：`Worktrees`（Ctrl+Shift+W）面板，'a' 添加（路径输入 +
   Enter 创建）/'d' 删除选中，变更后自动刷新；stash/worktree/图三个面板统一走
   worker + queueUpdate 范式

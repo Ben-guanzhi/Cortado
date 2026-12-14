@@ -76,6 +76,7 @@ type IDE struct {
 	buildStatus        build.BuildStatus
 	buildConsole       console.Console
 	runOptions         runOptions
+	runConfigSource    string // project root when .gide/run.json is active
 	runConsole         console.Console
 	runStarting        bool
 	runConfigs         []spring.RunConfig
