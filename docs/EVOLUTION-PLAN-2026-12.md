@@ -74,7 +74,7 @@
 | P2-2 | Git 补强：stash、`git worktree` 管理（Lithe 的一等公民）、提交图简化视图（终端渲染） | Lithe/Winc |
 | P2-2a ✅ | **stash（完整）**：服务接口 + 纯 plumbing git 操作层（见上行 + ADR-0007）+ UI 接线：`StashPush`（Ctrl+Shift+S，消息输入 + u 切换 untracked）与 `StashList`（Ctrl+Shift+D，列表 Enter=pop / a=apply / d=drop），全部经 worker goroutine + presenter | Lithe/Winc |
 | P2-2b ✅ | **worktree 管理（git 操作层）**：`Worktrees/AddWorktree/RemoveWorktree`（`internal/git/worktree.go`，纯 plumbing 已拍板）：写 `.git/worktrees/<name>/{HEAD,gitdir,commondir,index}` 元数据 + worktree 根 `.git` 指针文件，检出走树遍历写文件（不碰 index）；列表跳过失效元数据（同 `git worktree list`），拒绝主仓内路径；删除移除元数据与管理引用。worktree UI 接线留后续 PR | Lithe |
-| P2-2c | 提交图简化视图（终端渲染） | Lithe/Winc |
+| P2-2c ✅ | **提交图简化视图（终端渲染）**：`RenderCommitGraph`（`internal/git/commitgraph.go`）把 `Log` 结果渲染为 git log --graph 风格 ASCII 图（首父链竖线 '*' 列，merge 开侧列并画 '\|' 连接，侧道结束画 '/'）；`HistoryGraph` 快捷键 Ctrl+Shift+H 在底部面板展示。合并拓扑下侧道关闭为启发式（hash→列映射无法表达一提交多列），复杂 DAG 形状以 git CLI 为准 | Lithe/Winc |
 | P2-3 | **运行配置文件** `.gide/run.json`（沿用 Winc `.winc/run.json` 思路：项目内可提交、团队共享） | Winc |
 | P2-4 | 首次启动设置页：主题/语言/TUI 尺寸/模块开关（终端、Git、JDT-LS 各可关——Winc 模块禁用思路） | Winc |
 | P2-5 | CLI 增强：`gide --wait <file>` 可作 Git 编辑器；`gide -` 读 stdin（Winc 命令行用法） | Winc |

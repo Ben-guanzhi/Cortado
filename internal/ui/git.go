@@ -391,6 +391,30 @@ func (a *IDE) setGitNotice(message string) {
 	_ = a.terminal.queueUpdate(a.inputCtx, func() { a.setGitNoticeNow(message) })
 }
 
+// showCommitGraph renders a simplified git log --graph view in the bottom panel.
+func (a *IDE) showCommitGraph() {
+	if !a.requireGit() {
+		return
+	}
+	a.setGitNoticeNow("Loading commit graph…")
+	a.workers.Add(1)
+	go func() {
+		defer a.workers.Done()
+		commits, err := a.gitOptions.service.Log(a.inputCtx, a.gitOptions.path, git.MaxHistory)
+		if err != nil {
+			a.finishGitTask("Commit graph", err)
+			return
+		}
+		if err := a.terminal.queueUpdate(a.inputCtx, func() {
+			a.graph.SetText(git.RenderCommitGraph(commits))
+			a.setBottomPanel(a.graph)
+			a.setGitNoticeNow(fmt.Sprintf("Commit graph: %d commits", len(commits)))
+		}); err != nil && a.inputCtx.Err() == nil {
+			a.setGitNotice(err.Error())
+		}
+	}()
+}
+
 func (a *IDE) setBottomPanel(panel tview.Primitive) {
 	if a.bottomPanel == panel {
 		return

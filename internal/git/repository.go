@@ -14,6 +14,7 @@ import (
 	ggit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/object"
 )
 
 const (
@@ -351,9 +352,27 @@ func (s *repositoryService) Log(ctx context.Context, repoPath string, limit int)
 		if nextErr != nil {
 			return nil, fmt.Errorf("read Git history: %w", nextErr)
 		}
-		commits = append(commits, CommitInfo{Hash: commit.Hash, Author: commit.Author.Name, Message: commit.Message, Time: commit.Committer.When})
+		commits = append(commits, CommitInfo{Hash: commit.Hash, Author: commit.Author.Name, Message: commit.Message, Time: commit.Committer.When, Parents: parentHashes(commit)})
 	}
 	return commits, nil
+}
+
+// parentHashes collects the parent hashes of a commit.
+func parentHashes(commit *object.Commit) []plumbing.Hash {
+	hashes := make([]plumbing.Hash, 0, commit.NumParents())
+	iter := commit.Parents()
+	if iter == nil {
+		return hashes
+	}
+	for {
+		parent, err := iter.Next()
+		if err != nil {
+			break
+		}
+		hashes = append(hashes, parent.Hash)
+	}
+	iter.Close()
+	return hashes
 }
 
 func openRepository(path string) (*ggit.Repository, *ggit.Worktree, error) {

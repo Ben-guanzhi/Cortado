@@ -40,6 +40,7 @@ type CommitInfo struct {
 	Author  string
 	Message string
 	Time    time.Time
+	Parents []plumbing.Hash
 }
 
 type BranchInfo struct {

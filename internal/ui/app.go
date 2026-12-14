@@ -65,6 +65,7 @@ type IDE struct {
 	fileTreeView filetree.FileTree
 	bottomPanel  tview.Primitive
 	history      *tview.Table
+	graph        *tview.TextView
 
 	initializerOptions initializerOptions
 	settingsOptions    settingsOptions
@@ -104,6 +105,7 @@ func newIDE(projectName string, bus *event.Bus, application *tview.Application, 
 		fileTree:     tree.Primitive(),
 		fileTreeView: tree,
 		history:      tview.NewTable().SetSelectable(true, false).SetFixed(1, 0),
+		graph:        tview.NewTextView(),
 		spacer:       tview.NewBox(),
 		treeVisible:  true,
 		statusState: statusbar.Status{
@@ -328,6 +330,8 @@ func (a *IDE) handleAction(action Action) {
 		a.showStashPush()
 	case StashList:
 		a.showStashList()
+	case HistoryGraph:
+		a.showCommitGraph()
 	default:
 		a.setNotice(errors.New("unknown action"))
 	}

@@ -7,6 +7,8 @@
 ## [Unreleased]
 
 ### Added
+- 提交图（P2-2c）：`RenderCommitGraph` 纯函数渲染 git log --graph 风格 ASCII 图，
+  `HistoryGraph`（Ctrl+Shift+H）在底部面板展示；合并侧道关闭为启发式
 - Stash 快捷键（P2-2a UI）：`StashPush`（Ctrl+Shift+S，消息输入 + u 切换 untracked）、
   `StashList`（Ctrl+Shift+D，Enter=pop / a=apply / d=drop），异步执行后状态栏反馈
 - git worktree 管理（P2-2b）：`Worktrees/AddWorktree/RemoveWorktree` 纯

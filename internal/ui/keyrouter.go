@@ -37,6 +37,7 @@ const (
 	SearchEverywhere    = keymap.SearchEverywhere
 	StashPush           = keymap.StashPush
 	StashList           = keymap.StashList
+	HistoryGraph        = keymap.HistoryGraph
 )
 
 type Key struct {
