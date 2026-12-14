@@ -133,6 +133,8 @@ func newIDE(projectName string, bus *event.Bus, application *tview.Application, 
 	if ide.languageServer != nil {
 		ide.documents.server = ide.languageServer
 		ide.statusState.LSP = activationLabel(ide.languageServer.ActivationState())
+	} else {
+		ide.statusState.LSP = "Java off"
 	}
 	ide.setEditor(ide.newEditor())
 	ide.status = statusbar.New()

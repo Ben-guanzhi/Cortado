@@ -14,6 +14,16 @@ import (
 )
 
 func newLanguageServer(projectPath string) ui.LanguageServer {
+	// On-demand mounting: only Java/Maven/Gradle projects start JDT-LS.
+	// Non-Java sessions get no language server at all, so no Java process
+	// is ever spawned for them (zero idle drain, EVOLUTION-PLAN P1-1).
+	javaProject, err := lsp.IsJavaProject(context.Background(), projectPath)
+	if err != nil {
+		return failedLanguageServer{err: fmt.Errorf("detect Java project: %w", err)}
+	}
+	if !javaProject {
+		return nil
+	}
 	client, err := lsp.NewJDTLSClient(languageServerConfig(projectPath))
 	if err != nil {
 		return failedLanguageServer{err: fmt.Errorf("place runtime.zip beside the executable or set GIDE_JDTLS_HOME and GIDE_SPRING_BOOT_VSIX or GIDE_SPRING_BOOT_JAR: %w", err)}

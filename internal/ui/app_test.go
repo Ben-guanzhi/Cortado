@@ -346,3 +346,13 @@ func waitForState(t *testing.T, ide *IDE, condition func() bool) {
 	}
 	t.Fatal("timed out waiting for UI state")
 }
+
+func TestIDEWithoutLanguageServerShowsOffStatus(t *testing.T) {
+	bus := event.New(8)
+	defer bus.Close(context.Background())
+	application, _ := simulationIDEApplication(t)
+	ide := newIDE("go-app", bus, application)
+	if got := ide.statusState.LSP; got != "Java off" {
+		t.Fatalf("LSP status = %q, want %q", got, "Java off")
+	}
+}
