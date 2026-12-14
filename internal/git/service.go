@@ -71,4 +71,7 @@ type Service interface {
 	StashApply(ctx context.Context, repoPath string, index int) error
 	StashPop(ctx context.Context, repoPath string, index int) error
 	StashDrop(ctx context.Context, repoPath string, index int) error
+	Worktrees(ctx context.Context, repoPath string) ([]WorktreeInfo, error)
+	AddWorktree(ctx context.Context, repoPath, path string, opts WorktreeAddOptions) (WorktreeInfo, error)
+	RemoveWorktree(ctx context.Context, repoPath, nameOrPath string, force bool) error
 }

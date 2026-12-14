@@ -73,7 +73,7 @@
 | P2-1 ✅ | **Search Everywhere 式**快速框（TUI 单输入框：文件名/符号/动作三类结果，路由层已有 Action 枚举可直接复用）。已实现：`SearchEverywhere` 动作（Ctrl+E），文件索引有界走查 + LSP 符号（服务器就绪时）+ 动作清单，Enter 跳转 / Esc 取消，脏文件走原生未保存对话框。**文件树本身仍是占位实现**（只显示 Git 变更节点），本次未改——搜索是首个真实文件索引来源，后续 P2-2 可复用 `projectFiles` | OpenIDEA/Lithe |
 | P2-2 | Git 补强：stash、`git worktree` 管理（Lithe 的一等公民）、提交图简化视图（终端渲染） | Lithe/Winc |
 | P2-2a ✅ | **stash（git 操作层）**：`Stashes/Stash/StashApply/StashPop/StashDrop`（服务接口 `internal/git/service.go` + 纯 plumbing 实现 `internal/git/stash.go`）。go-git 任何版本都没有 stash 库 API（v5.19.4 已确认），故手工编码 tree/commit 对象：worktree 快照（含可选 untracked）→ 嵌套树 → 首父链提交；恢复不走 Checkout——go-git Checkout 会删 untracked 文件，改由 `applyTreeToWorktree` 手工写树并重建 index（stash 后保留 untracked，git 语义一致）。中间条目删除需重写链提交（存储无 reflog 接口）。ADR-0007。UI 接线留待 worktree PR 跟进时一并做 | Lithe/Winc |
-| P2-2b | `git worktree` 管理：go-git 同样没有 worktree-add API（v5.19.4 确认），动工前先定方案（shell 调 git CLI vs 纯 plumbing 写 `worktrees` 元数据） | Lithe |
+| P2-2b ✅ | **worktree 管理（git 操作层）**：`Worktrees/AddWorktree/RemoveWorktree`（`internal/git/worktree.go`，纯 plumbing 已拍板）：写 `.git/worktrees/<name>/{HEAD,gitdir,commondir,index}` 元数据 + worktree 根 `.git` 指针文件，检出走树遍历写文件（不碰 index）；列表跳过失效元数据（同 `git worktree list`），拒绝主仓内路径，删除移除元数据与管理引用。UI 接线与 stash 一并见后续 PR | Lithe |
 | P2-2c | 提交图简化视图（终端渲染） | Lithe/Winc |
 | P2-3 | **运行配置文件** `.gide/run.json`（沿用 Winc `.winc/run.json` 思路：项目内可提交、团队共享） | Winc |
 | P2-4 | 首次启动设置页：主题/语言/TUI 尺寸/模块开关（终端、Git、JDT-LS 各可关——Winc 模块禁用思路） | Winc |

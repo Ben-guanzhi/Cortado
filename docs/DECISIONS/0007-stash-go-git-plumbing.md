@@ -32,4 +32,5 @@ P2-2a 需要 stash（保存工作区、恢复、链管理）。调研结论：
 - 代价：绕过了 go-git 高层 API，tree/commit 编码是手写的，未来 go-git 若提供
   原生 stash API 应迁移；编码细节集中在两个函数（`buildStashTree` /
   `encodeCommit`），迁移面可控；
-- 约束：stash 相关路径必须保持仓储层（`internal/git`）内，UI 只调 Service 接口。
+- 约束：stash 与 worktree（P2-2b，用户拍板纯 plumbing）的相关路径必须保持
+  在仓储层（`internal/git`）内，UI 只调 Service 接口。

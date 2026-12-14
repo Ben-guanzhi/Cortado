@@ -7,6 +7,9 @@
 ## [Unreleased]
 
 ### Added
+- git worktree 管理（P2-2b）：`Worktrees/AddWorktree/RemoveWorktree` 纯
+  plumbing 实现（写 `.git/worktrees/<name>/` 元数据 + `.git` 指针文件，
+  不调 git CLI）；拒绝主仓内路径与已存在路径，删除时清理元数据与管理引用
 - git stash 链管理（P2-2a，ADR-0007）：`Stashes/Stash/StashApply/StashPop/StashDrop`
   服务接口 + 纯 go-git plumbing 实现（go-git 无 stash API；checkout 会误删
   untracked，恢复改用手工树应用 + 重建 index）
