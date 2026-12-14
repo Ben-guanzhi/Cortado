@@ -66,4 +66,9 @@ type Service interface {
 	Checkout(ctx context.Context, repoPath, branch string, create bool) error
 	Branches(ctx context.Context, repoPath string, includeRemote bool) ([]BranchInfo, error)
 	Log(ctx context.Context, repoPath string, limit int) ([]CommitInfo, error)
+	Stashes(ctx context.Context, repoPath string) ([]StashInfo, error)
+	Stash(ctx context.Context, repoPath string, opts StashOptions) (plumbing.Hash, error)
+	StashApply(ctx context.Context, repoPath string, index int) error
+	StashPop(ctx context.Context, repoPath string, index int) error
+	StashDrop(ctx context.Context, repoPath string, index int) error
 }

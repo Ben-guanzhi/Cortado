@@ -7,6 +7,9 @@
 ## [Unreleased]
 
 ### Added
+- git stash 链管理（P2-2a，ADR-0007）：`Stashes/Stash/StashApply/StashPop/StashDrop`
+  服务接口 + 纯 go-git plumbing 实现（go-git 无 stash API；checkout 会误删
+  untracked，恢复改用手工树应用 + 重建 index）
 - EVOLVE-BASELINE（B1–B8）基线对齐（P6 / P7）
 - 既有功能集：见 README 与项目文档
 - 非 Java 会话按需挂载语言服务器（ADR-0005）：探测非 Java 项目时不启动
