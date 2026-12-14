@@ -55,10 +55,25 @@ func runWithUI(ctx context.Context, args []string, stdout, stderr io.Writer, new
 		return nil
 	}
 
-	projectPath, err := resolveProjectPath(options.projectPath)
-	if err != nil {
-		return err
+	if options.waitPath != "" {
+		return runWaitEditor(ctx, options.waitPath)
 	}
+
+	initialFile := ""
+	projectPath := options.projectPath
+	if projectPath == "-" {
+		temporaryPath, stdinErr := stdinToTempFile(os.Stdin)
+		if stdinErr != nil {
+			return stdinErr
+		}
+		initialFile = temporaryPath
+		projectPath = "."
+	}
+	absoluteProject, resolveErr := resolveProjectPath(projectPath)
+	if resolveErr != nil {
+		return resolveErr
+	}
+	projectPath = absoluteProject
 
 	settingsPath := options.configPath
 	if settingsPath == "" {
@@ -78,7 +93,8 @@ func runWithUI(ctx context.Context, args []string, stdout, stderr io.Writer, new
 	}
 
 	for {
-		nextProject, runErr := runProjectSession(ctx, projectPath, settingsStore, settings, newUI)
+		nextProject, runErr := runProjectSession(ctx, projectPath, settingsStore, settings, newUI, initialFile)
+		initialFile = ""
 		if runErr != nil || nextProject == "" {
 			return runErr
 		}
@@ -94,7 +110,7 @@ func runWithUI(ctx context.Context, args []string, stdout, stderr io.Writer, new
 	}
 }
 
-func runProjectSession(ctx context.Context, projectPath string, settingsStore config.Store, settings config.Config, newUI func(string, *event.Bus, ...ui.Option) ui.App) (nextProject string, runErr error) {
+func runProjectSession(ctx context.Context, projectPath string, settingsStore config.Store, settings config.Config, newUI func(string, *event.Bus, ...ui.Option) ui.App, initialFile string) (nextProject string, runErr error) {
 	bus := event.New(64)
 	projectEvents, err := bus.Subscribe(context.Background(), event.ProjectOpened)
 	if err != nil {
@@ -112,7 +128,7 @@ func runProjectSession(ctx context.Context, projectPath string, settingsStore co
 	})
 	runConfigStore := config.NewRunConfigStore(settingsStore, projectPath)
 	builder, builderErr := newProjectBuilder(projectPath)
-	userInterface := newUI(filepath.Base(projectPath), bus,
+	uiOptions := []ui.Option{
 		ui.WithLanguageServer(languageServer),
 		ui.WithProjectRoot(projectPath),
 		ui.WithGitService(gitService, projectPath),
@@ -120,7 +136,11 @@ func runProjectSession(ctx context.Context, projectPath string, settingsStore co
 		ui.WithSettings(settingsStore, settings, projectPath, nil),
 		ui.WithBuilder(builder, projectPath, builderErr),
 		ui.WithProjectInitializer(spring.NewInitializer(), projectPath),
-	)
+	}
+	if initialFile != "" {
+		uiOptions = append(uiOptions, ui.WithInitialFile(initialFile))
+	}
+	userInterface := newUI(filepath.Base(projectPath), bus, uiOptions...)
 	if runnerErr != nil {
 		runner = nil
 	}
@@ -157,6 +177,8 @@ type options struct {
 	projectPath string
 	configPath  string
 	showVersion bool
+	waitPath    string
+	initialFile string
 }
 
 func parseArgs(args []string, stderr io.Writer) (options, error) {
@@ -164,17 +186,18 @@ func parseArgs(args []string, stderr io.Writer) (options, error) {
 	flags.SetOutput(stderr)
 	showVersion := flags.Bool("version", false, "print the GoIDE version")
 	configPath := flags.String("config", "", "configuration JSON path")
+	waitPath := flags.String("wait", "", "edit FILE and exit when saved (git editor mode)")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
 	}
 	if flags.NArg() > 1 {
-		return options{}, errors.New("usage: gide [project path]")
+		return options{}, errors.New("usage: gide [project path] | gide --wait FILE")
 	}
 	projectPath := "."
 	if flags.NArg() == 1 {
 		projectPath = flags.Arg(0)
 	}
-	return options{projectPath: projectPath, configPath: *configPath, showVersion: *showVersion}, nil
+	return options{projectPath: projectPath, configPath: *configPath, showVersion: *showVersion, waitPath: *waitPath}, nil
 }
 
 func resolveProjectPath(path string) (string, error) {

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -122,6 +123,40 @@ func TestIDERequiresFirstRunSetup(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("first-run setup was not persisted")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestIDEOpenInitialFileAfterStartup(t *testing.T) {
+	bus := event.New(16)
+	defer bus.Close(context.Background())
+	file := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(file, []byte("initial content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	application, screen := simulationIDEApplication(t)
+	ide := newIDE("spring-app", bus, application,
+		WithSettings(config.NewJSONStore(filepath.Join(t.TempDir(), "config.json")), config.Defaults(), t.TempDir(), nil),
+		WithInitialFile(file),
+	)
+	ide.settingsOptions.config.FirstRunComplete = true
+	application.SetRoot(ide.pages, true).SetFocus(ide.fileTree).SetInputCapture(ide.routeInput)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- ide.Run(ctx) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if ide.activeEditor.Path() == file {
+			screen.InjectKey(tcell.KeyCtrlC, 0, tcell.ModNone)
+			if err := receiveResult(t, result); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("initial file was not opened")
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

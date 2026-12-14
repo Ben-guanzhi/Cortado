@@ -7,6 +7,7 @@
 ## [Unreleased]
 
 ### Added
+- CLI 增强（P2-5）：`gide --wait FILE` 单文件编辑器（可作 Git 编辑器）；`gide -` 读 stdin
 - 首启设置页（P2-4）：`modal.Setup`（主题/语言/模块开关），首启自动弹出并落盘
   `firstRunComplete`；模块开关生效（Git/JDT-LS/终端可关，关闭则不启动对应子系统）
 - 运行配置文件（P2-3）：`.gide/run.json` 项目内团队共享，`internal/runconfig` 读写；

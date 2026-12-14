@@ -24,6 +24,14 @@ type settingsOptions struct {
 	err         error
 }
 
+// WithInitialFile opens a file in the editor right after startup; it backs
+// `gide -`, which pipes stdin into a temporary file.
+func WithInitialFile(path string) Option {
+	return func(ide *IDE) {
+		ide.initialFile = path
+	}
+}
+
 func WithSettings(store config.Store, settings config.Config, projectPath string, err error) Option {
 	return func(ide *IDE) {
 		ide.settingsOptions = settingsOptions{store: store, config: settings, projectPath: projectPath, err: err}

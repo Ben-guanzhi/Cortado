@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -315,4 +317,42 @@ func (f *fakeUI) Run(ctx context.Context) error {
 
 func (f *fakeUI) Close(ctx context.Context) error {
 	return f.close(ctx)
+}
+
+func TestParseArgsWait(t *testing.T) {
+	options, err := parseArgs([]string{"--wait", "COMMIT_EDITMSG"}, io.Discard)
+	if err != nil {
+		t.Fatalf("parseArgs() error = %v", err)
+	}
+	if options.waitPath != "COMMIT_EDITMSG" {
+		t.Fatalf("waitPath = %q", options.waitPath)
+	}
+	if options.projectPath != "." {
+		t.Fatalf("projectPath = %q", options.projectPath)
+	}
+	options, err = parseArgs([]string{"."}, io.Discard)
+	if err != nil {
+		t.Fatalf("parseArgs() error = %v", err)
+	}
+	if options.waitPath != "" {
+		t.Fatalf("waitPath = %q", options.waitPath)
+	}
+}
+
+func TestStdinToTempFile(t *testing.T) {
+	path, err := stdinToTempFile(strings.NewReader("piped content\n"))
+	if err != nil {
+		t.Fatalf("stdinToTempFile() error = %v", err)
+	}
+	defer os.Remove(path)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read temporary file: %v", err)
+	}
+	if string(data) != "piped content\n" {
+		t.Fatalf("temporary content = %q", data)
+	}
+	if _, err := stdinToTempFile(strings.NewReader("")); err == nil {
+		t.Fatal("stdinToTempFile() should reject empty stdin")
+	}
 }

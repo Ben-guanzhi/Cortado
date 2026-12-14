@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 
@@ -75,6 +76,7 @@ type IDE struct {
 	buildCancel        context.CancelFunc
 	buildStatus        build.BuildStatus
 	buildConsole       console.Console
+	initialFile string // file opened right after startup (gide -)
 	runOptions         runOptions
 	runConfigSource    string // project root when .gide/run.json is active
 	runConsole         console.Console
@@ -223,7 +225,35 @@ func (a *IDE) Run(ctx context.Context) error {
 			a.showSetup()
 		}()
 	}
+	if a.initialFile != "" {
+		a.workers.Add(1)
+		go func() {
+			defer a.workers.Done()
+			a.openInitialFile()
+		}()
+	}
 	return a.terminal.Run(ctx)
+}
+
+// openInitialFile opens the file requested on the command line once the UI
+// loop is running.
+func (a *IDE) openInitialFile() {
+	path := a.initialFile
+	err := a.terminal.queueUpdate(a.inputCtx, func() {
+		described, statErr := os.Stat(path)
+		if statErr != nil || !described.Mode().IsRegular() {
+			a.setNotice(fmt.Errorf("initial file is unavailable: %s", path))
+			return
+		}
+		if err := a.activeEditor.Open(a.inputCtx, path); err != nil {
+			a.setNotice(fmt.Errorf("open initial file: %w", err))
+			return
+		}
+		a.application.SetFocus(a.editor)
+	})
+	if err != nil && a.inputCtx.Err() == nil {
+		a.setNotice(err)
+	}
 }
 
 // moduleEnabled reports whether a module switch is on; unknown modules

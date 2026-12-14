@@ -77,7 +77,7 @@
 | P2-2c ✅ | **提交图简化视图（终端渲染）**：`RenderCommitGraph`（`internal/git/commitgraph.go`）把 `Log` 结果渲染为 git log --graph 风格 ASCII 图（首父链竖线 '*' 列，merge 开侧列并画 '\|' 连接，侧道结束画 '/'）；`HistoryGraph` 快捷键 Ctrl+Shift+H 在底部面板展示。合并拓扑下侧道关闭为启发式（hash→列映射无法表达一提交多列），复杂 DAG 形状以 git CLI 为准 | Lithe/Winc |
 | P2-3 ✅ | **运行配置文件 `.gide/run.json`**（Winc 思路：项目内可提交、团队共享）：`internal/runconfig`（Load/Write，缺失静默、坏文件报错并回落用户配置）；存在时优先于用户级 store，UI 增删改都写回项目文件（团队共享）；**迁移说明**：旧的用户级 run 配置继续可读（项目文件不存在时回落），无任何旧数据需要迁移；空 `runConfigs` 列表也被尊重（不再自动探测主类） | Winc |
 | P2-4 ✅ | 首次启动设置页（`modal.Setup`：主题 T / 语言 L / Git·JDT-LS·终端开关 G·J·R，Enter 应用）：存在用户 store 且配置未完成首启时自动弹出；选择落盘 `firstRunComplete`、主题变更即时重绘；模块开关生效：关闭 Git 不启动 git worker、关闭 JDT-LS 不激活语言服务器；旧配置无这些字段时 normalize 补默认（全开、语言 en） | Winc |
-| P2-5 | CLI 增强：`gide --wait <file>` 可作 Git 编辑器；`gide -` 读 stdin（Winc 命令行用法） | Winc |
+| P2-5 ✅ | CLI 增强：`gide --wait FILE` 单文件编辑器（Ctrl+S 保存退出、Esc 放弃退出），可作 `git config core.editor "gide --wait"`；`gide -` 读 stdin 写入临时文件并在启动后打开 | Winc |
 
 **验收**：每项有冒烟测试；P2-3 配置文件有迁移说明（旧配置兼容读）。
 
