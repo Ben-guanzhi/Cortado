@@ -332,6 +332,8 @@ func (a *IDE) handleAction(action Action) {
 		a.showStashList()
 	case HistoryGraph:
 		a.showCommitGraph()
+	case Worktrees:
+		a.showWorktrees()
 	default:
 		a.setNotice(errors.New("unknown action"))
 	}

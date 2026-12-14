@@ -7,6 +7,9 @@
 ## [Unreleased]
 
 ### Added
+- Worktree 管理 UI（P2-2b UI）：`Worktrees`（Ctrl+Shift+W）面板，'a' 添加（路径输入 +
+  Enter 创建）/'d' 删除选中，变更后自动刷新；stash/worktree/图三个面板统一走
+  worker + queueUpdate 范式
 - 提交图（P2-2c）：`RenderCommitGraph` 纯函数渲染 git log --graph 风格 ASCII 图，
   `HistoryGraph`（Ctrl+Shift+H）在底部面板展示；合并侧道关闭为启发式
 - Stash 快捷键（P2-2a UI）：`StashPush`（Ctrl+Shift+S，消息输入 + u 切换 untracked）、

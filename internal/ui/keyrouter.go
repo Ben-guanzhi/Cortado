@@ -38,6 +38,7 @@ const (
 	StashPush           = keymap.StashPush
 	StashList           = keymap.StashList
 	HistoryGraph        = keymap.HistoryGraph
+	Worktrees           = keymap.Worktrees
 )
 
 type Key struct {

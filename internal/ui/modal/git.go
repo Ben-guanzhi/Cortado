@@ -204,7 +204,7 @@ func StashList(ctx context.Context, entries []StashEntry, callback func(index in
 	return list, nil
 }
 
-func entryIndex(list *tview.List, entries []StashEntry) int {
+func entryIndex[T any](list *tview.List, entries []T) int {
 	index := list.GetCurrentItem()
 	if index < 0 || index >= len(entries) {
 		return -1
@@ -219,6 +219,79 @@ type StashPushSelection struct {
 }
 
 // StashPush collects a stash message plus the untracked-files toggle.
+// WorktreeEntry is one linked worktree shown in the manager.
+type WorktreeEntry struct {
+	Name     string
+	Path     string
+	Branch   string
+	Detached bool
+}
+
+// Worktrees lists linked worktrees. 'a' adds, 'd' removes the selection.
+func Worktrees(ctx context.Context, entries []WorktreeEntry, callback func(index int, action string, err error)) (tview.Primitive, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(entries) == 0 {
+		return nil, errors.New("no linked worktrees; press 'a' to add one")
+	}
+	var once sync.Once
+	finish := func(index int, action string, err error) { once.Do(func() { callback(index, action, err) }) }
+	list := tview.NewList().ShowSecondaryText(true)
+	for _, entry := range entries {
+		branch := entry.Branch
+		if entry.Detached {
+			branch = "(detached)"
+		}
+		list.AddItem(entry.Name, fmt.Sprintf("%s · %s", branch, entry.Path), 0, nil)
+	}
+	list.SetBorder(true).SetTitle("Worktrees")
+	list.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		switch event.Key() {
+		case tcell.KeyRune:
+			switch event.Rune() {
+			case 'a':
+				finish(-1, "add", nil)
+				return nil
+			case 'd':
+				finish(entryIndex(list, entries), "remove", nil)
+				return nil
+			}
+		case tcell.KeyEsc:
+			finish(-1, "", context.Canceled)
+			return nil
+		}
+		return event
+	})
+	return list, nil
+}
+
+// WorktreeAddPrompt collects the target path for a new linked worktree.
+func WorktreeAddPrompt(ctx context.Context, callback func(path string, err error)) (tview.Primitive, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var once sync.Once
+	finish := func(path string, err error) { once.Do(func() { callback(path, err) }) }
+	field := tview.NewInputField().SetLabel("Path").SetFieldTextColor(tcell.ColorWhite)
+	field.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		switch event.Key() {
+		case tcell.KeyEnter:
+			path := strings.TrimSpace(field.GetText())
+			if path == "" {
+				return nil
+			}
+			finish(path, nil)
+			return nil
+		case tcell.KeyEsc:
+			finish("", context.Canceled)
+			return nil
+		}
+		return event
+	})
+	return field, nil
+}
+
 func StashPush(ctx context.Context, callback func(StashPushSelection, error)) (tview.Primitive, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

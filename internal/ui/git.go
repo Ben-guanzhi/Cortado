@@ -391,6 +391,125 @@ func (a *IDE) setGitNotice(message string) {
 	_ = a.terminal.queueUpdate(a.inputCtx, func() { a.setGitNoticeNow(message) })
 }
 
+// showWorktrees manages linked git worktrees.
+func (a *IDE) showWorktrees() {
+	if !a.requireGit() {
+		return
+	}
+	a.workers.Add(1)
+	go func() {
+		defer a.workers.Done()
+		worktrees, err := a.gitOptions.service.Worktrees(a.inputCtx, a.gitOptions.path)
+		if err != nil {
+			a.finishGitTask("Worktrees", err)
+			return
+		}
+		entries := make([]modal.WorktreeEntry, 0, len(worktrees))
+		for _, worktree := range worktrees {
+			entries = append(entries, modal.WorktreeEntry{
+				Name:     worktree.Name,
+				Path:     worktree.Path,
+				Branch:   worktree.Branch,
+				Detached: worktree.Detached,
+			})
+		}
+		err = a.terminal.queueUpdate(a.inputCtx, func() {
+			a.openWorktreesModal(entries)
+		})
+		if err != nil && a.inputCtx.Err() == nil {
+			a.setGitNotice(err.Error())
+		}
+	}()
+}
+
+// openWorktreesModal shows the worktree manager; remove refreshes the list.
+func (a *IDE) openWorktreesModal(entries []modal.WorktreeEntry) {
+	primitive, modalErr := modal.Worktrees(a.inputCtx, entries, func(index int, action string, callbackErr error) {
+		a.presenter.Close()
+		if callbackErr != nil {
+			if !errors.Is(callbackErr, context.Canceled) {
+				a.setNotice(callbackErr)
+			}
+			return
+		}
+		switch action {
+		case "add":
+			a.showWorktreeAdd()
+		case "remove":
+			a.runGitTask("Remove worktree", func(ctx context.Context) error {
+				if err := a.gitOptions.service.RemoveWorktree(ctx, a.gitOptions.path, entries[index].Name, false); err != nil {
+					return err
+				}
+				a.setGitNotice(fmt.Sprintf("Removed worktree %s", entries[index].Name))
+				return a.refreshWorktrees()
+			})
+		}
+	})
+	if modalErr != nil {
+		a.setNotice(modalErr)
+		return
+	}
+	a.presenter.Show(a.inputCtx, primitive)
+}
+
+// showWorktreeAdd prompts for a path and creates the linked worktree.
+func (a *IDE) showWorktreeAdd() {
+	a.workers.Add(1)
+	go func() {
+		defer a.workers.Done()
+		err := a.terminal.queueUpdate(a.inputCtx, func() {
+			primitive, modalErr := modal.WorktreeAddPrompt(a.inputCtx, func(path string, callbackErr error) {
+				a.presenter.Close()
+				if callbackErr != nil {
+					if !errors.Is(callbackErr, context.Canceled) {
+						a.setNotice(callbackErr)
+					}
+					return
+				}
+				if path == "" {
+					return
+				}
+				a.runGitTask("Add worktree", func(ctx context.Context) error {
+					if _, err := a.gitOptions.service.AddWorktree(ctx, a.gitOptions.path, path, git.WorktreeAddOptions{}); err != nil {
+						return err
+					}
+					a.setGitNotice(fmt.Sprintf("Added worktree at %s", path))
+					return a.refreshWorktrees()
+				})
+			})
+			if modalErr != nil {
+				a.setNotice(modalErr)
+				return
+			}
+			a.presenter.Show(a.inputCtx, primitive)
+		})
+		if err != nil && a.inputCtx.Err() == nil {
+			a.setGitNotice(err.Error())
+		}
+	}()
+}
+
+// refreshWorktrees reloads the worktree manager after a mutation.
+func (a *IDE) refreshWorktrees() error {
+	worktrees, err := a.gitOptions.service.Worktrees(a.inputCtx, a.gitOptions.path)
+	if err != nil {
+		return err
+	}
+	entries := make([]modal.WorktreeEntry, 0, len(worktrees))
+	for _, worktree := range worktrees {
+		entries = append(entries, modal.WorktreeEntry{
+			Name:     worktree.Name,
+			Path:     worktree.Path,
+			Branch:   worktree.Branch,
+			Detached: worktree.Detached,
+		})
+	}
+	err = a.terminal.queueUpdate(a.inputCtx, func() {
+		a.openWorktreesModal(entries)
+	})
+	return err
+}
+
 // showCommitGraph renders a simplified git log --graph view in the bottom panel.
 func (a *IDE) showCommitGraph() {
 	if !a.requireGit() {

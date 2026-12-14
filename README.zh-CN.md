@@ -18,7 +18,7 @@ Cortado 坚持单二进制承诺：一个可执行文件、一个终端、首帧
 | 编辑器 | 多标签、撤销/重做、查找替换、多重选择；Java / YAML / Properties / XML 的 tree-sitter 高亮；装订线诊断；Search Everywhere 快速框（文件/符号/动作，Ctrl+E） |
 | 代码智能 | JDT-LS（补全、定义、引用、诊断）+ Spring Boot 语言服务器，经 LSP stdio 桥接；仅当项目为 Java 时按需挂载（ADR-0005） |
 | Spring Boot | 项目探测、`application.yml`/`properties` 导航、运行配置（存于配置 JSON）、带热重载的 runner |
-| Git | 侧栏与状态栏的改动状态、go-git 提交/推送/拉取、暂存与历史视图；stash（Ctrl+Shift+S / 管理面板 Ctrl+Shift+D）与 linked worktree（纯 go-git plumbing 实现） |
+| Git | 侧栏与状态栏的改动状态、go-git 提交/推送/拉取、暂存与历史视图；stash（Ctrl+Shift+S / 管理面板 Ctrl+Shift+D）、提交图（Ctrl+Shift+H）与 linked worktree（Ctrl+Shift+W，纯 go-git plumbing 实现） |
 | 终端 | 项目根目录启动的集成终端 |
 | 配置 | 主题、按动作的快捷键覆盖、最近项目，JSON 持久化 |
 | 可扩展 | LSP 服务器为外部进程；编辑器纯逻辑收敛在 `internal/editor-core`，UI 收敛在 `ui.App` 之后，为未来的第二渲染绑定留口 |
