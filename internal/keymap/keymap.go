@@ -31,6 +31,8 @@ const (
 	CycleTheme          Action = "CycleTheme"
 	RecentProjects      Action = "RecentProjects"
 	SearchEverywhere    Action = "SearchEverywhere"
+	StashPush           Action = "StashPush"
+	StashList           Action = "StashList"
 )
 
 func (a Action) String() string {
@@ -44,6 +46,7 @@ func (a Action) String() string {
 		Stop: "Stop Spring Boot application", ClearConsole: "Clear run console",
 		NewProject: "New Spring Boot project", CycleTheme: "Cycle color theme",
 		RecentProjects: "Recent projects", SearchEverywhere: "Search everywhere",
+		StashPush: "Stash changes", StashList: "Stash manager",
 	}
 	if label, ok := labels[a]; ok {
 		return label
@@ -54,7 +57,8 @@ func (a Action) String() string {
 func Actions() []Action {
 	return []Action{Save, Close, Push, Pull, GotoDefinition, Completion, SearchReplace, ToggleTree,
 		Commit, SwitchBranch, History, StageResolved, Build, ResolveDependencies, Run, Stop,
-		ClearConsole, NewProject, CycleTheme, RecentProjects, SearchEverywhere}
+		ClearConsole, NewProject, CycleTheme, RecentProjects, SearchEverywhere,
+		StashPush, StashList}
 }
 
 type Binding struct {
@@ -132,6 +136,8 @@ func Defaults() map[string]Binding {
 	add(CycleTheme, tcell.KeyF10, 0)
 	add(RecentProjects, tcell.KeyCtrlO, 0)
 	add(SearchEverywhere, tcell.KeyCtrlE, 0)
+	add(StashPush, 0, tcell.ModCtrl|tcell.ModShift, 's')
+	add(StashList, 0, tcell.ModCtrl|tcell.ModShift, 'd')
 	return bindings
 }
 

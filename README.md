@@ -20,7 +20,7 @@ one executable, one terminal, startup under 300 ms to the first frame.
 | Editor | Multi-tab editing, undo/redo, find & replace, multiple selection, tree-sitter highlighting for Java / YAML / Properties / XML, gutter diagnostics, Search Everywhere quick box (files / symbols / actions, Ctrl+E) |
 | Code intelligence | JDT-LS (completion, definition, references, diagnostics) + Spring Boot language server, bridged over LSP stdio; mounted on demand only for Java projects (ADR-0005) |
 | Spring Boot | Project detection, `application.yml`/`properties` navigation, run configs stored in the config JSON, runner with hot reload |
-| Git | Status in the sidebar and status bar, commit / push / pull via go-git, staging and history views |
+| Git | Status in the sidebar and status bar, commit / push / pull via go-git, staging and history views; stash (Ctrl+Shift+S / manager Ctrl+Shift+D) and linked worktrees in pure go-git plumbing |
 | Terminal | Integrated terminal started at the project root |
 | Configuration | Themes, per-action keymap overrides, recent projects — persisted as JSON |
 | Extensibility | LSP servers are external processes; editor core is a view-free package (`internal/editor-core`) behind the `ui.App` interface for future renderers |

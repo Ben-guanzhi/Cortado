@@ -412,3 +412,104 @@ func (a *IDE) setBottomPanel(panel tview.Primitive) {
 		}
 	}
 }
+
+func (a *IDE) showStashList() {
+	if !a.requireGit() {
+		return
+	}
+	a.workers.Add(1)
+	go func() {
+		defer a.workers.Done()
+		stashes, err := a.gitOptions.service.Stashes(a.inputCtx, a.gitOptions.path)
+		if err != nil {
+			a.finishGitTask("Stashes", err)
+			return
+		}
+		entries := make([]modal.StashEntry, 0, len(stashes))
+		for _, stash := range stashes {
+			entries = append(entries, modal.StashEntry{
+				Index:   stash.Index,
+				Message: stash.Message,
+				Branch:  stash.Branch,
+				When:    stash.Time.Format("2006-01-02 15:04"),
+			})
+		}
+		err = a.terminal.queueUpdate(a.inputCtx, func() {
+			primitive, modalErr := modal.StashList(a.inputCtx, entries, func(index int, action string, callbackErr error) {
+				a.presenter.Close()
+				if callbackErr != nil {
+					if !errors.Is(callbackErr, context.Canceled) {
+						a.setNotice(callbackErr)
+					}
+					return
+				}
+				if index < 0 {
+					return
+				}
+				a.runGitTask(action, func(ctx context.Context) error {
+					switch action {
+					case "pop":
+						if err := a.gitOptions.service.StashPop(ctx, a.gitOptions.path, index); err != nil {
+							return err
+						}
+						a.setGitNotice(fmt.Sprintf("Restored stash@{%d}", index))
+					case "apply":
+						if err := a.gitOptions.service.StashApply(ctx, a.gitOptions.path, index); err != nil {
+							return err
+						}
+						a.setGitNotice(fmt.Sprintf("Applied stash@{%d}", index))
+					case "drop":
+						if err := a.gitOptions.service.StashDrop(ctx, a.gitOptions.path, index); err != nil {
+							return err
+						}
+						a.setGitNotice(fmt.Sprintf("Dropped stash@{%d}", index))
+					}
+					return nil
+				})
+			})
+			if modalErr != nil {
+				a.setNotice(modalErr)
+				return
+			}
+			if err := a.presenter.Show(a.inputCtx, primitive); err != nil {
+				a.setNotice(err)
+			}
+		})
+		if err != nil && a.inputCtx.Err() == nil {
+			a.setGitNotice(err.Error())
+		}
+	}()
+}
+
+func (a *IDE) showStashPush() {
+	if !a.requireGit() {
+		return
+	}
+	primitive, modalErr := modal.StashPush(a.inputCtx, func(selection modal.StashPushSelection, callbackErr error) {
+		a.presenter.Close()
+		if callbackErr != nil {
+			if !errors.Is(callbackErr, context.Canceled) {
+				a.setNotice(callbackErr)
+			}
+			return
+		}
+		a.runGitTask("Stash", func(ctx context.Context) error {
+			hash, err := a.gitOptions.service.Stash(ctx, a.gitOptions.path, git.StashOptions{
+				Message:          selection.Message,
+				IncludeUntracked: selection.IncludeUntracked,
+			})
+			if err != nil {
+				return err
+			}
+			a.setGitNotice(fmt.Sprintf("Stashed %s", hash.String()[:7]))
+			return nil
+		})
+	})
+	if modalErr != nil {
+		a.setNotice(modalErr)
+		return
+	}
+	if err := a.presenter.Show(a.inputCtx, primitive); err != nil {
+		a.setNotice(err)
+	}
+}

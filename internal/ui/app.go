@@ -324,6 +324,10 @@ func (a *IDE) handleAction(action Action) {
 		a.showRecentProjects()
 	case SearchEverywhere:
 		a.showSearchEverywhere()
+	case StashPush:
+		a.showStashPush()
+	case StashList:
+		a.showStashList()
 	default:
 		a.setNotice(errors.New("unknown action"))
 	}

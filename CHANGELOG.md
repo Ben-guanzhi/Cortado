@@ -7,6 +7,8 @@
 ## [Unreleased]
 
 ### Added
+- Stash 快捷键（P2-2a UI）：`StashPush`（Ctrl+Shift+S，消息输入 + u 切换 untracked）、
+  `StashList`（Ctrl+Shift+D，Enter=pop / a=apply / d=drop），异步执行后状态栏反馈
 - git worktree 管理（P2-2b）：`Worktrees/AddWorktree/RemoveWorktree` 纯
   plumbing 实现（写 `.git/worktrees/<name>/` 元数据 + `.git` 指针文件，
   不调 git CLI）；拒绝主仓内路径与已存在路径，删除时清理元数据与管理引用

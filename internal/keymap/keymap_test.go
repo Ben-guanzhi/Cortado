@@ -62,6 +62,28 @@ func TestSearchEverywhereBindingDefaultsToCtrlE(t *testing.T) {
 	}
 }
 
+func TestStashBindingsDefault(t *testing.T) {
+	bindings, err := Resolve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []Action{StashPush, StashList} {
+		binding, ok := bindings[action]
+		if !ok {
+			t.Fatalf("%s has no default binding", action)
+		}
+		if binding.Key != tcell.KeyRune || binding.Modifiers&tcell.ModCtrl == 0 || binding.Modifiers&tcell.ModShift == 0 {
+			t.Fatalf("%s binding = %s, want Ctrl+Shift+X", action, binding.String())
+		}
+		if !containsAction(Actions(), action) {
+			t.Fatalf("%s is missing from Actions", action)
+		}
+	}
+	if bindings[StashPush].Rune == bindings[StashList].Rune {
+		t.Fatal("StashPush and StashList must not share a binding")
+	}
+}
+
 func containsAction(actions []Action, target Action) bool {
 	for _, action := range actions {
 		if action == target {
