@@ -219,6 +219,43 @@ func TestRemoteGitRoundtrip(t *testing.T) {
 	}
 }
 
+// TestRemoteWorktreePathValidation covers handler-side hardening: the
+// checkout path must be non-empty and must not be the project root itself
+// (that would clobber the server's own working tree). Relative paths
+// resolve against the project root; sibling checkouts stay allowed.
+func TestRemoteWorktreePathValidation(t *testing.T) {
+	session, project, cleanup, _ := newRemoteFixture(t)
+	defer cleanup()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	service := NewGitService(session, nil)
+
+	if _, err := service.AddWorktree(ctx, "project", "", git.WorktreeAddOptions{}); err == nil {
+		t.Fatal("empty worktree path must be rejected")
+	}
+	if _, err := service.AddWorktree(ctx, "project", project, git.WorktreeAddOptions{}); err == nil {
+		t.Fatal("worktree path equal to the project root must be rejected")
+	}
+
+	// A relative path resolves against the project root (sibling checkout).
+	worktree, err := service.AddWorktree(ctx, "project", "../wt-valid", git.WorktreeAddOptions{CreateBranch: true, Branch: "topic"})
+	if err != nil {
+		t.Fatalf("sibling worktree add: %v", err)
+	}
+	if worktree.Path == "" {
+		t.Fatal("worktree path is empty")
+	}
+	if err := service.RemoveWorktree(ctx, "project", worktree.Name, false); err != nil {
+		t.Fatalf("remove worktree: %v", err)
+	}
+	matches, _ := filepath.Glob(filepath.Join(project, "..", "wt-valid"))
+	if len(matches) != 0 {
+		t.Fatalf("worktree directory left behind: %v", matches)
+	}
+}
+
 // TestRemoteLSPNonJavaProject covers lazy activation: a project without
 // Java content never starts a language server, and document sync is
 // rejected with a protocol error instead of a nil dereference.

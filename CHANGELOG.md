@@ -26,6 +26,12 @@
   UI 提示「remote server disconnected」；`Ctrl+Shift+R`（`ReconnectRemote`，本地模式
   no-op）重连，成功后主动刷新 git 状态并清除断线提示（`refreshRemoteState`）；
   `ui.RemoteSession` 接口注入（无 import 环）
+
+### Security
+- 远端 server 加固（安全复审）：`git.worktree.add` 的 checkout 路径校验
+  （非空、相对路径按项目根解析、不得等于项目根本身——否则覆盖 server 自身
+  工作区），`git.removeWorktree` 拒绝空 nameOrPath；文件操作沙箱经复审
+  确认无缺口（spec §7.5 落档）；自更新与 MCP 注册表加固见前述条目
 - CLI 增强（P2-5）：`gide --wait FILE` 单文件编辑器（可作 Git 编辑器）；`gide -` 读 stdin
 - MCP 工具注册约定（P4-3，ADR-0009）：`.gide/mcp.json`（用户级 `~/.gide/mcp.json`
   覆盖合并、Claude Desktop 兼容条目形状、stdio 白名单校验、含 `url` 报错

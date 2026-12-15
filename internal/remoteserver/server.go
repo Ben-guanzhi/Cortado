@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -788,7 +789,23 @@ func (s *Server) handleGitAddWorktree(ctx context.Context, params json.RawMessag
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, remoteproto.NewError(remoteproto.CodeInvalidParams, "%v", err)
 	}
-	worktree, err := s.gitService.AddWorktree(ctx, s.root, p.Path, git.WorktreeAddOptions{
+	worktreePath := filepath.Clean(p.Path)
+	if worktreePath == "" || worktreePath == "." {
+		return nil, remoteproto.NewError(remoteproto.CodeInvalidParams, "worktree path is required")
+	}
+	if !filepath.IsAbs(worktreePath) {
+		// Protocol paths are project-root relative (spec §7.1 convention);
+		// a relative checkout path resolves against the project root.
+		worktreePath = filepath.Join(s.root, worktreePath)
+	}
+	rootResolved := resolveExistingRoot(s.root)
+	if worktreePath == rootResolved {
+		// Checking out INTO the project root would clobber the server's
+		// own working tree; git refuses equivalent misuse locally.
+		return nil, remoteproto.NewError(remoteproto.CodeInvalidParams,
+			"worktree path must not be the project root")
+	}
+	worktree, err := s.gitService.AddWorktree(ctx, s.root, worktreePath, git.WorktreeAddOptions{
 		Branch: p.Branch, CreateBranch: p.Create,
 	})
 	if err != nil {
@@ -812,10 +829,23 @@ func (s *Server) handleGitRemoveWorktree(ctx context.Context, params json.RawMes
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, remoteproto.NewError(remoteproto.CodeInvalidParams, "%v", err)
 	}
+	if strings.TrimSpace(p.NameOrPath) == "" {
+		return nil, remoteproto.NewError(remoteproto.CodeInvalidParams, "worktree nameOrPath is required")
+	}
 	if err := s.gitService.RemoveWorktree(ctx, s.root, p.NameOrPath, p.Force); err != nil {
 		return nil, remoteGitError("remove worktree", err)
 	}
 	return json.RawMessage(`{}`), nil
+}
+
+// resolveExistingRoot resolves root's symlinks when it exists, mirroring
+// remoteproto.ResolvePath's root handling so the self-clobber check
+// compares against the real project location.
+func resolveExistingRoot(root string) string {
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return filepath.Clean(root)
 }
 
 // remoteGitError maps a git Service failure onto a protocol error. Git

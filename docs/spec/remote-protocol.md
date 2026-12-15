@@ -142,6 +142,10 @@ JSON-RPC 标准：`ParseError=-32700`、`InvalidRequest=-32600`、`MethodNotFoun
 3. **stdio 即边界**：不监听任何端口；凭据（git 凭证、密钥）不出现在协议
    消息里——认证由远端环境（SSH agent / credential helper）负责。
 4. **base64 不解码越权**：文件内容只是数据，路径参数仍走沙箱。
+5. **git.worktree.add 的 path 是 checkout 位置**（git worktree add 语义，
+   通常在项目根之外），不属文件沙箱；但 handler 仍校验：路径非空、
+   相对路径按项目根解析、且不得等于项目根本身（否则覆盖 server 自身
+   工作区）；`git.removeWorktree` 的 nameOrPath 同样拒绝空串。
 
 ## 8. 版本
 
