@@ -21,7 +21,7 @@ Cortado 坚持单二进制承诺：一个可执行文件、一个终端、首帧
 | Git | 侧栏与状态栏的改动状态、go-git 提交/推送/拉取、暂存与历史视图；stash（Ctrl+Shift+S / 管理面板 Ctrl+Shift+D）、提交图（Ctrl+Shift+H）与 linked worktree（Ctrl+Shift+W，纯 go-git plumbing 实现） |
 | 终端 | 项目根目录启动的集成终端 |
 | 配置 | 主题、按动作的快捷键覆盖、最近项目，JSON 持久化 |
-| 可扩展 | LSP 服务器为外部进程；编辑器纯逻辑收敛在 `internal/editor-core`，UI 收敛在 `ui.App` 之后，为未来的第二渲染绑定留口 |
+| 可扩展 | LSP 服务器为外部进程；编辑器纯逻辑收敛在 `internal/editor-core`，UI 收敛在 `ui.App` 之后，为未来的第二渲染绑定留口；MCP 工具注册表 `.gide/mcp.json`（只读，`gide mcp list\|validate`）；进程外插件运行时（P4-2，ADR-0011）：注册表 `.gide/extensions.json` 拉起 stdio JSON-RPC sidecar，向 Search Everywhere 贡献命令（`gide plugin list\|validate`）；Ed25519 签名自更新通道（`gide update [--check]`） |
 
 ## 远端开发
 

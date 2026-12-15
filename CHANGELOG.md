@@ -7,6 +7,15 @@
 ## [Unreleased]
 
 ### Added
+- 进程外插件运行时（P4-2，ADR-0011，`docs/spec/plugin-protocol.md`）：注册表
+  `.gide/extensions.json` / `~/.gide/extensions.json`（项目覆盖用户，合并 ≤16，
+  命令 argv 上限、env 键数、文件大小全有界）；插件为 stdio JSON-RPC 2.0
+  sidecar，显式 `protocolVersion: 1` 握手（版本不符即拒、10s 握手超时杀进程）；
+  v1 贡献点仅命令（Search Everywhere 新增 `plugin` 类别，空查询不列出、热贡献
+  即时出现、sidecar 死亡贡献点自动摘除）；执行结果 64 KiB 截断后在 modal 展示；
+  `internal/pluginregistry` / `internal/pluginproto` / `internal/pluginruntime`
+  三包 + conformance 套件（假 sidecar 覆盖握手/不匹配/垃圾进程/死亡摘除/非法
+  贡献/多插件隔离/截断/优雅关闭八场景）；CLI `gide plugin list|validate`
 - 远端开发客户端侧（P3-2，ADR-0008）：`gide --remote PROJECT` 打开远端项目 =
   本机 UI + `gide server <root>` 子进程；文件树（Search Everywhere）、LSP
   （JDT-LS 惰性激活、跑在远端进程，本机零 Java）、Git 全链路经协议代理；

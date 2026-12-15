@@ -17,6 +17,7 @@ import (
 	"gide/internal/config"
 	"gide/internal/event"
 	"gide/internal/git"
+	"gide/internal/pluginruntime"
 	"gide/internal/spring"
 	"gide/internal/ui"
 )
@@ -45,6 +46,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			return runServer(ctx, args[1:], stdout, stderr)
 		case "mcp":
 			return runMCP(ctx, args[1:], stdout, stderr)
+		case "plugin":
+			return runPlugin(ctx, args[1:], stdout, stderr)
 		case "update":
 			return runUpdate(ctx, args[1:], stdout, stderr)
 		}
@@ -149,6 +152,28 @@ func runWithUI(ctx context.Context, args []string, stdout, stderr io.Writer, new
 	}
 }
 
+// pluginCommandAdapter converts the plugin runtime into the ui-facing
+// command set (P4-2). The ui package stays free of runtime imports.
+type pluginCommandAdapter struct {
+	runtime *pluginruntime.Runtime
+}
+
+func (adapter pluginCommandAdapter) Commands() []ui.PluginCommand {
+	commands := adapter.runtime.Commands()
+	result := make([]ui.PluginCommand, len(commands))
+	for i, command := range commands {
+		result[i] = ui.PluginCommand{
+			ID: command.ID, Title: command.Title,
+			Detail: command.Detail, Plugin: command.Plugin,
+		}
+	}
+	return result
+}
+
+func (adapter pluginCommandAdapter) Execute(ctx context.Context, commandID string) (string, error) {
+	return adapter.runtime.Execute(ctx, commandID)
+}
+
 func runProjectSession(ctx context.Context, projectPath string, settingsStore config.Store, settings config.Config, newUI func(string, *event.Bus, ...ui.Option) ui.App, initialFile string) (nextProject string, runErr error) {
 	bus := event.New(64)
 	projectEvents, err := bus.Subscribe(context.Background(), event.ProjectOpened)
@@ -160,6 +185,11 @@ func runProjectSession(ctx context.Context, projectPath string, settingsStore co
 	gitService := git.NewService(func(progress git.OperationProgress) {
 		_ = bus.Publish(ctx, event.Event{Type: event.GitOperationProgress, Payload: progress})
 	})
+	pluginRuntime := pluginruntime.New()
+	if loadErr := pluginRuntime.Load(ctx, projectPath); loadErr != nil {
+		fmt.Fprintf(os.Stderr, "gide: plugins: %v\n", loadErr)
+	}
+	defer func() { _ = pluginRuntime.Close(context.WithoutCancel(ctx)) }()
 	runner, runnerErr := newSpringRunner(projectPath, func(line string) {
 		_ = bus.Publish(ctx, event.Event{Type: event.RunOutput, Payload: line})
 	}, func(state spring.RunState) {
@@ -175,6 +205,7 @@ func runProjectSession(ctx context.Context, projectPath string, settingsStore co
 		ui.WithSettings(settingsStore, settings, projectPath, nil),
 		ui.WithBuilder(builder, projectPath, builderErr),
 		ui.WithProjectInitializer(spring.NewInitializer(), projectPath),
+		ui.WithPluginCommands(pluginCommandAdapter{runtime: pluginRuntime}),
 	}
 	if initialFile != "" {
 		uiOptions = append(uiOptions, ui.WithInitialFile(initialFile))
@@ -232,7 +263,7 @@ func parseArgs(args []string, stderr io.Writer) (options, error) {
 		return options{}, err
 	}
 	if flags.NArg() > 1 {
-		return options{}, errors.New("usage: gide [project path] | gide --wait FILE | gide --remote PROJECT | gide server ROOT | gide mcp list|validate [project] | gide update [--check]")
+		return options{}, errors.New("usage: gide [project path] | gide --wait FILE | gide --remote PROJECT | gide server ROOT | gide mcp list|validate [project] | gide plugin list|validate [project] | gide update [--check]")
 	}
 	projectPath := "."
 	if flags.NArg() == 1 {

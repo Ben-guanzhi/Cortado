@@ -30,6 +30,7 @@ const (
 	categoryFile   searchCategory = "file"
 	categorySymbol searchCategory = "symbol"
 	categoryAction searchCategory = "action"
+	categoryPlugin searchCategory = "plugin"
 )
 
 // searchEntry is one ranked result. Main is the display title; Detail is the
@@ -41,6 +42,8 @@ type searchEntry struct {
 	action   Action
 	path     string
 	line     int
+	// pluginCommand identifies a plugin command (categoryPlugin).
+	pluginCommand string
 }
 
 // skippedSearchDirs never contribute entries and are pruned from the walk.
@@ -133,6 +136,13 @@ const maxSearchResults = 50
 // Ranking: exact file name or path prefix first, then substring file matches,
 // then symbols, then actions. Results are capped at maxSearchResults.
 func rankSearchEntries(router *KeyRouter, files []string, symbols []protocol.SymbolInformation, query string) []searchEntry {
+	return rankSearchEntriesWithPlugins(router, files, symbols, nil, query)
+}
+
+// rankSearchEntriesWithPlugins merges file/symbol/action/plugin candidates
+// for one query. Plugin commands only match on a non-empty query, ranked
+// last (after actions), matching the Search Everywhere contract.
+func rankSearchEntriesWithPlugins(router *KeyRouter, files []string, symbols []protocol.SymbolInformation, plugins []PluginCommand, query string) []searchEntry {
 	needle := strings.ToLower(query)
 	var entries []searchEntry
 	add := func(entry searchEntry) { entries = append(entries, entry) }
@@ -178,10 +188,56 @@ func rankSearchEntries(router *KeyRouter, files []string, symbols []protocol.Sym
 			}
 		}
 	}
+	if needle != "" {
+		for _, command := range plugins {
+			lower := strings.ToLower(command.Title)
+			if strings.Contains(lower, needle) {
+				entry := searchEntry{
+					category: categoryPlugin, main: command.Title,
+					detail: command.Plugin, pluginCommand: command.ID,
+				}
+				if command.Detail != "" {
+					entry.detail = command.Plugin + " · " + command.Detail
+				}
+				add(entry)
+			}
+		}
+	}
 	if len(entries) > maxSearchResults {
 		entries = entries[:maxSearchResults]
 	}
 	return entries
+}
+
+// runPluginCommand executes one contributed command off the UI goroutine
+// and shows its output (or failure) in a dismissible modal (P4-2).
+func (a *IDE) runPluginCommand(entry searchEntry) {
+	if a.pluginCommands == nil {
+		a.setNotice(errors.New("no plugin runtime is loaded"))
+		return
+	}
+	commandID := entry.pluginCommand
+	a.workers.Add(1)
+	go func() {
+		defer a.workers.Done()
+		output, err := a.pluginCommands.Execute(a.inputCtx, commandID)
+		a.dispatchUI(func() {
+			body := output
+			if err != nil {
+				body = err.Error()
+			}
+			primitive, modalErr := modal.Output(a.inputCtx, entry.main, body, func() {
+				a.presenter.Close()
+			})
+			if modalErr != nil {
+				a.setNotice(modalErr)
+				return
+			}
+			if err := a.presenter.Show(a.inputCtx, primitive); err != nil {
+				a.setNotice(err)
+			}
+		})
+	}()
 }
 
 // showSearchEverywhere opens the unified quick box: file names, workspace
@@ -210,7 +266,11 @@ func (a *IDE) showSearchEverywhere() {
 				symbols = nil
 			}
 		}
-		return rankSearchEntries(a.router, files, symbols, ""), nil
+		var plugins []PluginCommand
+		if a.pluginCommands != nil {
+			plugins = a.pluginCommands.Commands()
+		}
+		return rankSearchEntriesWithPlugins(a.router, files, symbols, plugins, ""), nil
 	}
 	onPick := func(entry modal.QuickPickEntry, _ int) {
 		a.presenter.Close()
@@ -232,6 +292,8 @@ func (a *IDE) showSearchEverywhere() {
 					switch candidate.category {
 					case categoryAction:
 						a.handleAction(candidate.action)
+					case categoryPlugin:
+						a.runPluginCommand(candidate)
 					default:
 						a.openDocument(candidate.path, candidate.line)
 					}

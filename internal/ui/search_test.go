@@ -217,3 +217,24 @@ func TestSearchEverywhereShowsModalForJavaProject(t *testing.T) {
 	cancel()
 	<-result
 }
+
+func TestRankSearchEntriesIncludesPluginCommands(t *testing.T) {
+	router := NewKeyRouter(nil)
+	plugins := []PluginCommand{
+		{ID: "deploy-prod", Title: "Deploy to Prod", Detail: "staging first", Plugin: "shipper"},
+	}
+	entries := rankSearchEntriesWithPlugins(router, nil, nil, plugins, "deploy")
+	if len(entries) != 1 {
+		t.Fatalf("plugin entries = %+v", entries)
+	}
+	if entries[0].category != categoryPlugin || entries[0].pluginCommand != "deploy-prod" {
+		t.Fatalf("entry = %+v", entries[0])
+	}
+	if entries[0].detail != "shipper · staging first" {
+		t.Fatalf("detail = %q", entries[0].detail)
+	}
+	// Plugin commands never appear for an empty query.
+	if entries := rankSearchEntriesWithPlugins(router, nil, nil, plugins, ""); len(entries) != 0 {
+		t.Fatalf("empty query must not list plugins: %+v", entries)
+	}
+}

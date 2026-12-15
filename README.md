@@ -23,7 +23,7 @@ one executable, one terminal, startup under 300 ms to the first frame.
 | Git | Status in the sidebar and status bar, commit / push / pull via go-git, staging and history views; stash (Ctrl+Shift+S / manager Ctrl+Shift+D), commit graph (Ctrl+Shift+H) and linked worktrees (Ctrl+Shift+W), all in pure go-git plumbing |
 | Terminal | Integrated terminal started at the project root |
 | Configuration | Themes, per-action keymap overrides, recent projects — persisted as JSON |
-| Extensibility | LSP servers are external processes; editor core is a view-free package (`internal/editor-core`) behind the `ui.App` interface for future renderers; MCP tool registry `.gide/mcp.json` (read-only, stdio servers, `gide mcp list\|validate`); self-update from an Ed25519-signed release channel (`gide update [--check]`) |
+| Extensibility | LSP servers are external processes; editor core is a view-free package (`internal/editor-core`) behind the `ui.App` interface for future renderers; MCP tool registry `.gide/mcp.json` (read-only, stdio servers, `gide mcp list\|validate`); process-external plugin runtime (P4-2, ADR-0011): registry `.gide/extensions.json` spawns stdio JSON-RPC sidecars contributing commands to Search Everywhere (`gide plugin list\|validate`); self-update from an Ed25519-signed release channel (`gide update [--check]`) |
 
 ## Remote development
 

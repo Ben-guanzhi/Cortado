@@ -43,11 +43,35 @@ type RemoteSession interface {
 	Disconnected() <-chan struct{}
 }
 
+// PluginCommand is one contributed plugin command (P4-2, ADR-0011).
+type PluginCommand struct {
+	ID     string
+	Title  string
+	Detail string
+	Plugin string
+}
+
+// PluginCommands supplies the live plugin contribution set and executes
+// commands. Implemented by pluginruntime.Runtime; the ui package only
+// depends on this interface so no import cycle forms.
+type PluginCommands interface {
+	Commands() []PluginCommand
+	Execute(ctx context.Context, commandID string) (string, error)
+}
+
 // WithRemoteSession injects the reconnectable remote session (P3-3);
 // nil keeps local mode untouched.
 func WithRemoteSession(session RemoteSession) Option {
 	return func(ide *IDE) {
 		ide.remoteSession = session
+	}
+}
+
+// WithPluginCommands injects the process-external plugin runtime (P4-2);
+// nil disables plugin commands.
+func WithPluginCommands(commands PluginCommands) Option {
+	return func(ide *IDE) {
+		ide.pluginCommands = commands
 	}
 }
 
@@ -75,6 +99,7 @@ type IDE struct {
 	languageServer     LanguageServer
 	fileSource         FileSource
 	remoteSession      RemoteSession
+	pluginCommands     PluginCommands
 	files              editorui.FileAccess
 	workers            sync.WaitGroup
 	cancel             context.CancelFunc

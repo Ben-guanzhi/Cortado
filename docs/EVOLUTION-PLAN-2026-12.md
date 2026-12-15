@@ -116,6 +116,12 @@
 （ADR-0009，spec `docs/spec/mcp-config.md`）；P4-1 = `internal/update` + `gide update`
 （ADR-0010）。
 
+**P4-2 重启交付（2026-12-15）**：人类拍板重启。ADR-0011 = `internal/pluginregistry`
++ `internal/pluginproto` + `internal/pluginruntime` + Search Everywhere `plugin`
+类别 + `gide plugin list|validate`，spec `docs/spec/plugin-protocol.md`；
+四条边界（仅命令贡献、注册表白名单即安全边界、协议独立于 remote、无 URL 传输）
+全部落地；conformance 八场景绿。
+
 **不做清单（延续原始硬约束，除非人类另行修订）**：
 - ❌ 索引数据库（结构索引由 LSP 承担）
 - ❌ 调试器（DAP 留作 P3 远端协议的可选能力，不排期）
