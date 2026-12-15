@@ -423,8 +423,21 @@ func (a *IDE) reconnectRemoteServer() {
 			a.setNotice(fmt.Errorf("reconnect remote server: %w", err))
 			return
 		}
-		a.setNotice(nil)
+		a.refreshRemoteState(ctx)
 	}()
+}
+
+// refreshRemoteState pulls UI state that went stale across a disconnect
+// (P3-3): git status polls fail with ErrSessionDisconnected while the
+// session is down, so the status bar and tree markers must be pulled
+// proactively after a successful reconnect. It runs on the reconnect
+// goroutine; refreshGit publishes GitStatusChanged (applied on the UI
+// thread by consumeGitEvents), so only the notice clear is queued here.
+func (a *IDE) refreshRemoteState(ctx context.Context) {
+	a.refreshGit(ctx)
+	if err := a.terminal.queueUpdate(ctx, func() { a.setNotice(nil) }); err != nil {
+		return
+	}
 }
 
 func (a *IDE) handleAction(action Action) {

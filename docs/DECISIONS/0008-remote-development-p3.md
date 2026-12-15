@@ -72,6 +72,8 @@ Lithe（连接信息配置 + 重连）、Gode（JDT-LS 留远端，本机零 Jav
 - 连接信息存配置：`config.Config.RemoteProjects`（新字段，omitempty；旧配置
   缺字段即空，本地模式不受影响，无需迁移），`gide --remote` 与最近项目
   选择器内重开（`config.IsRemote`）均记录并复用，重新打开自动走远端模式；
+- 重连后主动刷新 UI 状态（`refreshRemoteState`：拉取 git status，清除断线
+  提示）——断线窗口内 git 轮询全部失败，状态栏与文件树标记补齐；
 - `internal/remote.Session`：会话持有当前协议客户端，断线检测（EOF / 子进程
   退出，均经 `sync.Once` 防护的 `done` 通道）与重连（重新 spawn + 原子换入，
   通知处理器跨重连保值适配器无需重新注入）；断线后调用返回类型化

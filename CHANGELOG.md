@@ -24,7 +24,8 @@
   `internal/remote.Session` 断线检测（EOF / 子进程退出）与重连（重新 spawn +
   原子换入，通知处理器跨重连保值适配器）；断线期调用返回 `ErrSessionDisconnected`，
   UI 提示「remote server disconnected」；`Ctrl+Shift+R`（`ReconnectRemote`，本地模式
-  no-op）重连；`ui.RemoteSession` 接口注入（无 import 环）
+  no-op）重连，成功后主动刷新 git 状态并清除断线提示（`refreshRemoteState`）；
+  `ui.RemoteSession` 接口注入（无 import 环）
 - CLI 增强（P2-5）：`gide --wait FILE` 单文件编辑器（可作 Git 编辑器）；`gide -` 读 stdin
 - MCP 工具注册约定（P4-3，ADR-0009）：`.gide/mcp.json`（用户级 `~/.gide/mcp.json`
   覆盖合并、Claude Desktop 兼容条目形状、stdio 白名单校验、含 `url` 报错
