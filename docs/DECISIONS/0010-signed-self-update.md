@@ -45,8 +45,8 @@
 1. 维护者持有私钥（`ed25519` 私钥 hex），**不入仓库**。
 2. CI 发布时：
    - 下载构建产物；
-   - `sha256sum` → manifest.json；
-   - `update.SignManifest(priv, manifest)` → manifest.sig；
+   - `gide-release manifest --binary gide-<v>-<os>-<arch> --version <v> --url <asset-url>` 生成 manifest.json；
+   - `GIDE_RELEASE_PRIVKEY=<hex> gide-release sign --manifest manifest.json` 生成 manifest.sig；
    - 上传 `gide-<version>-<os>-<arch>[.exe]`、manifest.json、manifest.sig
      到发布资产。
 3. 构建期把公钥 hex 编入二进制：
@@ -67,6 +67,10 @@
 
 执行记录：
 
-- 2026-12-08：`internal/update`（Check/Apply/SignManifest/版本比较）+
-  `cmd/gide/update.go`；9 个测试覆盖签名通过、篡改拒绝、错钥拒绝、未配置
+- 2026-12-08：`internal/update`（Check/Apply/SignManifest/版本比较）+ `cmd/gide/update.go`；9 个测试覆盖签名通过、篡改拒绝、错钥拒绝、未配置
   fail-closed、哈希不匹配、原子替换、目录自愈、取消 ctx。无外部依赖。
+- 2026-12-08（发布基础设施适配）：维护者侧 `cmd/gide-release`（keygen/manifest/sign，
+  私钥只经 `GIDE_RELEASE_PRIVKEY`/参数进入、绝不入库、不编入发布二进制）；
+  RELEASE_CHECKLIST 新增「应用内自更新通道」发布章节（设密→生成→签名→上传→验收，
+  含密钥轮换限制说明）；`gide update` 补交互确认提示。工具全链路经集成测试
+  （manifest→sign→Check 接受、错钥拒绝）。

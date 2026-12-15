@@ -29,6 +29,41 @@ gide -version
 GoIDE x.y.z (built YYYY-MM-DDTHH:MM:SSZ)
 ```
 
+## 应用内自更新通道（P4-1，ADR-0010）
+
+`gide update` 从发布目录拉取 `manifest.json` + `manifest.sig`（Ed25519 分离
+签名），下载后核验 SHA-256，原子替换自身。发布步骤：
+
+1. **一次性设密**（维护者离线保存私钥）：
+   ```sh
+   go run ./cmd/gide-release keygen
+   ```
+   公钥编入每个发布二进制（ldflags），私钥只经环境进入签名工具、绝不入库：
+   ```sh
+   go build -ldflags "-s -w -X main.version=1.2.3 -X gide/internal/update.DefaultPublicKeyHex=<公钥hex>" ...
+   ```
+2. **每个平台生成清单与签名**（`GIDE_RELEASE_PRIVKEY` 传私钥）：
+   ```sh
+   go run ./cmd/gide-release manifest --binary dist/windows-amd64/gide.exe \
+       --version 1.2.3 --url https://<host>/cortado/gide/1.2.3/gide.exe
+   GIDE_RELEASE_PRIVKEY=<hex> go run ./cmd/gide-release sign \
+       --manifest dist/windows-amd64/manifest.json
+   ```
+3. **上传平台目录**：`gide-*`、`manifest.json`、`manifest.sig` 三件套同目录。
+4. **验收**：`GIDE_UPDATE_URL=<目录> GIDE_UPDATE_PUBKEY=<hex> gide update --check`
+   报告更新可用；真实 apply 用 `--target` 副本验证哈希一致、替换后可运行。
+
+约束与已知限制：
+
+- 私钥只从 `--privkey-hex` / `GIDE_RELEASE_PRIVKEY` 进入，绝不写入仓库、
+  绝不编入发布二进制；`gide-release` 是维护者侧工具，与用户二进制分开构建。
+- manifest 字段顺序由 `encoding/json` 固定（version/url/sha256），签名只覆盖
+  服务端原样提供的字节；改字段即破坏旧签名，须先升级工具再重签。
+- 密钥轮换：新版本用新公钥签名后，**旧二进制无法用新签名自更新**（公钥在
+  构建期固定）——轮换意味着一次手工重装新版，公钥随新版重测。
+- 未嵌入公钥的构建 `gide update` fail-closed 报错（`self-update is
+  unconfigured`），不静默跳过。
+
 ## 内嵌 JDT-LS 配置来源
 
 内嵌配置取自 Eclipse JDT-LS **1.57.0** 官方发行包 `jdt-language-server-1.57.0-202602261110.tar.gz`：

@@ -291,6 +291,12 @@ func validVersion(value string) bool {
 	return parseVersion(value) != [3]int{-1, -1, -1}
 }
 
+// SHA256Hex renders a payload hash for manifests and logs.
+func SHA256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
 // SignManifest signs the manifest JSON and returns the detached
 // signature bytes (hex-encoded for the release channel). The signed
 // bytes are exactly what Check verifies.

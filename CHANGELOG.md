@@ -33,7 +33,9 @@
 - 签名自更新（P4-1，ADR-0010）：`gide update [--check]` —— Ed25519 签名清单
   （manifest.json + manifest.sig）验证 + SHA-256 哈希 + 同目录临时文件下载 + 原子替换
   （Windows 先移至 `.old`，失败回滚）；未配置公钥时 fail-closed 报错；
-  `GIDE_UPDATE_PUBKEY` / `GIDE_UPDATE_URL` 运行期覆盖
+  `GIDE_UPDATE_PUBKEY` / `GIDE_UPDATE_URL` 运行期覆盖；交互确认提示（y/N，EOF 跳过）；
+  维护者侧 `cmd/gide-release`（keygen / manifest / sign，私钥只经环境进入、绝不入库）
+  与 RELEASE_CHECKLIST 发布通道章节
 - 首启设置页（P2-4）：`modal.Setup`（主题/语言/模块开关），首启自动弹出并落盘
   `firstRunComplete`；模块开关生效（Git/JDT-LS/终端可关，关闭则不启动对应子系统）
 - 运行配置文件（P2-3）：`.gide/run.json` 项目内团队共享，`internal/runconfig` 读写；

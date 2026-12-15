@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"gide/internal/update"
 )
@@ -60,6 +62,11 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	if *checkOnly {
 		return nil
 	}
+	fmt.Fprint(os.Stderr, "proceed with the update? [y/N] ")
+	if !confirm(os.Stdin) {
+		fmt.Fprintln(stdout, "update skipped")
+		return nil
+	}
 	lastReport := int64(-1)
 	progress := func(downloaded, total int64) {
 		if total <= 0 {
@@ -83,6 +90,19 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		fmt.Fprintf(stdout, "notes: %s\n", notes)
 	}
 	return nil
+}
+
+// confirm reads one line from reader and accepts y/Y/yes; EOF skips.
+func confirm(reader io.Reader) bool {
+	line, err := bufio.NewReader(reader).ReadString('\n')
+	if err != nil && line == "" {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "y", "yes":
+		return true
+	}
+	return false
 }
 
 // humanBytes renders a byte count for progress output.
