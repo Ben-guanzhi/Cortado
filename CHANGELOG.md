@@ -36,6 +36,11 @@
   （Windows 先移至 `.old`，失败回滚）；未配置公钥时 fail-closed 报错；
   `GIDE_UPDATE_PUBKEY` / `GIDE_UPDATE_URL` 运行期覆盖；交互确认提示（y/N，EOF 跳过）；
   维护者侧 `cmd/gide-release`（keygen / manifest / sign，私钥只经环境进入、绝不入库）
+- 安全审查加固（2026-12-08，独立代码审查后修复）：自更新公钥长度校验
+  （短公钥曾 panic）、`Apply` 重验签名（防手工构造 Release 跳过验签）、
+  相对 URL 解析、下载后 fsync、非 Windows 保留可执行位、回滚失败报错含恢复位置；
+  MCP 注册表单文件 1 MiB 上限、command/env 键补界、项目级条目在
+  `gide mcp list` 输出标 `[project]`（来源信任等级区分）
   与 RELEASE_CHECKLIST 发布通道章节
 - 首启设置页（P2-4）：`modal.Setup`（主题/语言/模块开关），首启自动弹出并落盘
   `firstRunComplete`；模块开关生效（Git/JDT-LS/终端可关，关闭则不启动对应子系统）

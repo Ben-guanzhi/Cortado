@@ -21,9 +21,12 @@ import (
 )
 
 // Server is one registered external MCP server (stdio transport only in
-// v1). Env values may hold secrets; consumers must not log them.
+// v1). Env values may hold secrets; consumers must not log them. Level
+// marks the source level ("user" or "project") so merged output can be
+// trusted per level.
 type Server struct {
 	Name    string            `json:"-"`
+	Level   string            `json:"-"`
 	Command string            `json:"command"`
 	Args    []string          `json:"args,omitempty"`
 	Env     map[string]string `json:"env,omitempty"`
@@ -47,6 +50,17 @@ var envKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 
 // maxServers bounds one registry (both levels combined).
 const maxServers = 32
+
+// maxRegistryBytes caps one registry file before it is parsed, so a
+// hostile or accidental multi-hundred-MB file cannot exhaust memory in
+// `gide mcp list`.
+const maxRegistryBytes = 1 << 20
+
+// maxCommandLength bounds the executable name.
+const maxCommandLength = 4096
+
+// maxEnvKeyLength bounds environment variable names (POSIX limit).
+const maxEnvKeyLength = 255
 
 // maxArgLength bounds one argument (pathological JSON abuse).
 const maxArgLength = 4096
@@ -100,6 +114,9 @@ func Load(root string) ([]Server, error) {
 
 // loadFile reads one registry file into a name -> server map.
 func loadFile(path, level string) (map[string]Server, error) {
+	if stat, err := os.Stat(path); err == nil && stat.Size() > maxRegistryBytes {
+		return nil, fmt.Errorf("parse %s: registry file exceeds %d bytes", path, maxRegistryBytes)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -114,6 +131,7 @@ func loadFile(path, level string) (map[string]Server, error) {
 	servers := make(map[string]Server, len(parsed.Servers))
 	for name, server := range parsed.Servers {
 		server.Name = name
+		server.Level = level
 		if err := validate(&server, path, level); err != nil {
 			return nil, err
 		}
@@ -135,6 +153,9 @@ func validate(server *Server, path, level string) error {
 	if server.Command == "" {
 		return fmt.Errorf("%s: mcpServers[%q]: command is required", path, server.Name)
 	}
+	if len(server.Command) > maxCommandLength {
+		return fmt.Errorf("%s: mcpServers[%q]: command exceeds %d bytes", path, server.Name, maxCommandLength)
+	}
 	if len(server.Args) > 64 {
 		return fmt.Errorf("%s: mcpServers[%q]: at most 64 arguments", path, server.Name)
 	}
@@ -149,6 +170,9 @@ func validate(server *Server, path, level string) error {
 	for key, value := range server.Env {
 		if !envKeyPattern.MatchString(key) {
 			return fmt.Errorf("%s: mcpServers[%q]: environment key %q must match [A-Za-z0-9_]+", path, server.Name, key)
+		}
+		if len(key) > maxEnvKeyLength {
+			return fmt.Errorf("%s: mcpServers[%q]: environment key %q exceeds %d bytes", path, server.Name, key, maxEnvKeyLength)
 		}
 		if len(value) > 8192 {
 			return fmt.Errorf("%s: mcpServers[%q]: environment value for %q exceeds 8192 bytes", path, server.Name, key)

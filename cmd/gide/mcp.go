@@ -60,7 +60,14 @@ func listMCP(ctx context.Context, project string, stdout io.Writer) error {
 		if len(server.Env) > 0 {
 			env = fmt.Sprintf(" env={%d keys}", len(server.Env))
 		}
-		fmt.Fprintf(stdout, "%s: %s%s%s\n", server.Name, server.Command, args, env)
+		// Mark project-level entries: they shadow user-level entries with
+		// the same name and come from the opened repository, which may be
+		// less trusted than the user's own registry.
+		marker := ""
+		if server.Level == "project" {
+			marker = " [project]"
+		}
+		fmt.Fprintf(stdout, "%s%s: %s%s%s\n", server.Name, marker, server.Command, args, env)
 	}
 	return nil
 }

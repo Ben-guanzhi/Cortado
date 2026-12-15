@@ -44,6 +44,9 @@ func runUpdate(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		if err != nil {
 			return errors.New("GIDE_UPDATE_PUBKEY is not valid hex")
 		}
+		if len(decoded) != 32 {
+			return errors.New("GIDE_UPDATE_PUBKEY must decode to 32 bytes (ed25519 public key)")
+		}
 		cfg.PublicKey = decoded
 	}
 	if base := os.Getenv("GIDE_UPDATE_URL"); base != "" {

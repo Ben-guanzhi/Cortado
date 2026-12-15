@@ -30,7 +30,7 @@ func TestRunMCPListPrintsRegistry(t *testing.T) {
 		t.Fatal(err)
 	}
 	output := stdout.String()
-	if !contains(output, "spring-tools: npx") || !contains(output, `"-y"`) {
+	if !contains(output, "spring-tools [project]: npx") || !contains(output, `"-y"`) {
 		t.Fatalf("registry output = %q", output)
 	}
 	// Environment values must never be printed.

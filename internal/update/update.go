@@ -52,7 +52,29 @@ type Manifest struct {
 // Release is a verified update candidate.
 type Release struct {
 	Manifest Manifest
-	Path     string
+	// Signature and ManifestBody are the raw verified bytes from Check;
+	// Apply re-verifies them so a Release built by hand cannot skip
+	// signature verification (the type is otherwise forgeable).
+	Signature    []byte
+	ManifestBody []byte
+	Path         string
+}
+
+// resolveKey returns the configured verifying key: explicit first, then
+// the build-time embedded key. A missing or malformed key is an error
+// (fail closed), never a silent skip.
+func resolveKey(cfg Config) (ed25519.PublicKey, error) {
+	if cfg.PublicKey != nil {
+		if len(cfg.PublicKey) != ed25519.PublicKeySize {
+			return nil, errors.New("invalid release signing key length")
+		}
+		return cfg.PublicKey, nil
+	}
+	raw, err := hex.DecodeString(DefaultPublicKeyHex)
+	if err != nil || len(raw) != ed25519.PublicKeySize {
+		return nil, errors.New("self-update is unconfigured (no release signing key)")
+	}
+	return ed25519.PublicKey(raw), nil
 }
 
 // Config overrides discovery for tests and operators.
@@ -70,13 +92,9 @@ func Check(ctx context.Context, current string, cfg Config) (*Release, error) {
 	if base == "" {
 		base = DefaultReleaseBaseURL
 	}
-	key := cfg.PublicKey
-	if key == nil {
-		raw, err := hex.DecodeString(DefaultPublicKeyHex)
-		if err != nil || len(raw) != ed25519.PublicKeySize {
-			return nil, errors.New("self-update is unconfigured (no release signing key)")
-		}
-		key = ed25519.PublicKey(raw)
+	key, err := resolveKey(cfg)
+	if err != nil {
+		return nil, err
 	}
 	client := cfg.Client
 	if client == nil {
@@ -127,10 +145,15 @@ func Check(ctx context.Context, current string, cfg Config) (*Release, error) {
 	if err := verifyManifest(body, &manifest, key, rawSignature); err != nil {
 		return nil, err
 	}
+	// A relative download URL resolves against the channel base, matching
+	// how release manifests are usually authored.
+	if !strings.HasPrefix(manifest.URL, "http://") && !strings.HasPrefix(manifest.URL, "https://") {
+		manifest.URL = strings.TrimSuffix(base, "/") + "/" + strings.TrimPrefix(manifest.URL, "/")
+	}
 	if compareVersions(manifest.Version, current) <= 0 {
 		return nil, nil // current version is already the newest
 	}
-	return &Release{Manifest: manifest}, nil
+	return &Release{Manifest: manifest, Signature: rawSignature, ManifestBody: body}, nil
 }
 
 // verifyManifest checks the detached signature over the manifest bytes
@@ -185,6 +208,7 @@ func Apply(ctx context.Context, release *Release, target string, cfg Config, pro
 	}
 	response, err := client.Do(request)
 	if err != nil {
+		_ = tmp.Close()
 		return fmt.Errorf("download release: %w", err)
 	}
 	defer response.Body.Close()
@@ -194,7 +218,13 @@ func Apply(ctx context.Context, release *Release, target string, cfg Config, pro
 	hasher := sha256.New()
 	counter := &countingReader{reader: response.Body, total: response.ContentLength, onProgress: progress}
 	if _, err := io.Copy(io.MultiWriter(tmp, hasher), counter); err != nil {
+		_ = tmp.Close()
 		return fmt.Errorf("download release: %w", err)
+	}
+	// fsync before the rename so a power loss right after "success" does
+	// not leave a torn binary at the target.
+	if err := tmp.Sync(); err != nil {
+		return fmt.Errorf("flush download file: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close download file: %w", err)
@@ -205,6 +235,22 @@ func Apply(ctx context.Context, release *Release, target string, cfg Config, pro
 	}
 	if !bytes.Equal(hasher.Sum(nil), want) {
 		return errors.New("downloaded binary hash mismatch")
+	}
+	// Re-verify the signature over the manifest Check verified; without
+	// this a hand-built Release would get hash-only integrity.
+	key, err := resolveKey(cfg)
+	if err != nil {
+		return err
+	}
+	if err := verifyManifest(release.ManifestBody, &release.Manifest, key, release.Signature); err != nil {
+		return fmt.Errorf("release verification: %w", err)
+	}
+	if runtime.GOOS != "windows" {
+		// os.CreateTemp writes mode 0600; the release binary must stay
+		// executable after the swap.
+		if err := os.Chmod(tmpPath, 0o755); err != nil {
+			return fmt.Errorf("mark download executable: %w", err)
+		}
 	}
 	if err := swap(tmpPath, target); err != nil {
 		return fmt.Errorf("replace binary: %w", err)
@@ -245,7 +291,9 @@ func swap(newPath, target string) error {
 		}
 		if err := os.Rename(newPath, target); err != nil {
 			if _, statErr := os.Stat(backup); statErr == nil {
-				_ = os.Rename(backup, target) // roll back
+				if rollbackErr := os.Rename(backup, target); rollbackErr != nil {
+					return fmt.Errorf("move new binary into place: %v; rollback also failed, live binary is at %s: %w", err, backup, rollbackErr)
+				}
 			}
 			return err
 		}
@@ -275,9 +323,6 @@ func parseVersion(value string) [3]int {
 	parts := strings.SplitN(trimmed, ".", 3)
 	result := [3]int{0, 0, 0}
 	for index, part := range parts {
-		if index == 3 {
-			break
-		}
 		number, err := strconv.Atoi(part)
 		if err != nil || number < 0 {
 			return [3]int{-1, -1, -1} // invalid: sorts lowest

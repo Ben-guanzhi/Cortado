@@ -74,3 +74,12 @@
   RELEASE_CHECKLIST 新增「应用内自更新通道」发布章节（设密→生成→签名→上传→验收，
   含密钥轮换限制说明）；`gide update` 补交互确认提示。工具全链路经集成测试
   （manifest→sign→Check 接受、错钥拒绝）。
+- 2026-12-08（安全审查加固，依据独立代码审查）：①公钥长度校验前移——
+  短公钥曾导致 `ed25519.Verify` panic，现 fail-closed 报错（CLI 层提示
+  `GIDE_UPDATE_PUBKEY` 须 32 字节）；②`Apply` 重验签名——`Release` 携带
+  Check 验证过的原始清单字节与签名，手工构造的 Release 无法跳过验签
+  （此前只有哈希完整性）；③相对 URL 按通道 base 解析；④下载后 fsync
+  再 rename（断电不留撕裂二进制）；⑤非 Windows 平台 chmod 0755 保持
+  可执行位（此前 0600 临时文件替换后二进制不可执行）；⑥回滚失败时错误
+  信息告知活二进制在 `.old`。新测试覆盖：错钥长度、未签名 Release、
+  ctx 取消（目标不动、无临时残留）、可执行位。

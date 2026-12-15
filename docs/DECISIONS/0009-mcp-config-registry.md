@@ -56,3 +56,9 @@ AI 编码助手（Codex / Claude Code 等）开始消费 MCP（Model Context Pro
 - 2026-12-08：`internal/mcpconfig`（加载/校验/合并）+ `gide mcp list|validate`
   + 11 个单元/集成测试；spec 落档 `docs/spec/mcp-config.md`。协议无版本化
   概念（文件约定，非二进制协议）。
+- 2026-12-08（安全审查加固）：单文件 1 MiB 上限（解析前拒绝，防病态大文件
+  耗尽内存）；command ≤4096 字节、env 键 ≤255 字节补界；条目携带来源等级，
+  `gide mcp list` 为项目级条目打 `[project]` 标记（项目级覆盖同名用户级，
+  来源信任等级不同，AI 助手消费时应区分）；spec 补充 args 凭据泄露提示
+  （env 值永不打印，args 原样打印，凭据应放 env）。新测试覆盖边界值、
+  超大文件拒绝、等级标记。

@@ -33,10 +33,12 @@ ADR-0009）。该约定**只注册，不执行**：Cortado 自身不启动、不
 
 | 字段 | 必填 | 类型 | 约束 |
 |---|---|---|---|
-| `command` | 是 | string | 非空 |
+| `command` | 是 | string | 非空，≤4096 字节 |
 | `args` | 否 | string[] | ≤64 项，单项 ≤4096 字节 |
-| `env` | 否 | {string: string} | ≤32 键，键须匹配 `[A-Za-z0-9_]+`，值 ≤8192 字节 |
+| `env` | 否 | {string: string} | ≤32 键，键须匹配 `[A-Za-z0-9_]+` 且 ≤255 字节，值 ≤8192 字节 |
 | `url` | — | string | **不接受**：Cortado 仅支持 stdio（command/args/env）；含 `url` 的条目报错（`ErrHTTPUnsupported`） |
+
+单文件上限 1 MiB（解析前拒绝，防病态大文件耗尽内存）。
 
 ## 服务名约束
 
@@ -50,7 +52,11 @@ gide mcp list [project]     # 打印注册表（不打印 env 值）
 gide mcp validate [project] # 同上 + 退出码校验
 ```
 
-`project` 缺省为当前目录。
+`project` 缺省为当前目录。`list` 为每个条目标注来源等级：项目级条目
+带 `[project]` 标记——项目级条目虽覆盖同名用户级条目，但其来源是当前
+打开的仓库（信任等级低于用户自己的注册表），AI 助手消费时应区分对待。
+注意 `args` 会原样打印（如 `--api-key=...` 的凭据会泄露到屏幕/管道），
+env 值永不打印；注册表作者应把凭据放 env 而非 args。
 
 ## 安全与信任边界
 
