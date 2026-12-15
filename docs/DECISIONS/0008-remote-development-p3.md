@@ -64,3 +64,23 @@ Lithe（连接信息配置 + 重连）、Gode（JDT-LS 留远端，本机零 Jav
 - 验证：集成测试（真实 server + 真实 go-git 仓库 + 适配器全链路：文件读写/
   列表/stat、git status/stage/commit/log/stash/stashPop/worktree 增删、
   路径穿越 1003、非 Java 项目惰性激活拒绝文档同步），`-race` 全绿。
+
+## 执行记录（P3-3，2026-12-12）
+
+连接信息配置 + 断线重连落地：
+
+- 连接信息存配置：`config.Config.RemoteProjects`（新字段，omitempty；旧配置
+  缺字段即空，本地模式不受影响，无需迁移），`gide --remote` 与最近项目
+  选择器内重开（`config.IsRemote`）均记录并复用，重新打开自动走远端模式；
+- `internal/remote.Session`：会话持有当前协议客户端，断线检测（EOF / 子进程
+  退出，均经 `sync.Once` 防护的 `done` 通道）与重连（重新 spawn + 原子换入，
+  通知处理器跨重连保值适配器无需重新注入）；断线后调用返回类型化
+  `ErrSessionDisconnected`，UI 降级为提示而非零响应；
+- UI 注入点：`ui.RemoteSession` 接口（结构实现，ui 不 import remote，
+  避免 import 环）、`ui.WithRemoteSession`；`consumeActions` 为远端会话
+  增加断线 select 臂；新动作 `ReconnectRemote`（Ctrl+Shift+R，重连本地
+  项目为 no-op）；
+- 验证：配置三测（连接信息记录/去重/上限、normalize 孤儿清理、旧配置无字段
+  兼容读）；集成测试新增 `TestRemoteReconnect`（真实 crash：关 server 写端
+  模拟进程死亡——断线上报一次、断线期调用返回类型化错误、重连后同一适配器
+  恢复读写），`-race` ×3 全绿；全仓测试 / vet / gofmt / 边界 lint / bench 全绿。

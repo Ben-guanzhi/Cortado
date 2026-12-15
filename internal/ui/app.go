@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -26,6 +27,28 @@ import (
 type App interface {
 	Run(context.Context) error
 	Close(context.Context) error
+}
+
+// remoteReconnectTimeout bounds one reconnection attempt (P3-3).
+const remoteReconnectTimeout = 15 * time.Second
+
+// RemoteSession is the reconnectable remote session handle (P3-3). It is
+// implemented structurally by remote.Session so the ui package never
+// imports the remote package (both sides avoid an import cycle).
+type RemoteSession interface {
+	// Reconnect spawns a fresh gide-server and swaps it in behind the
+	// existing adapters.
+	Reconnect(ctx context.Context) error
+	// Disconnected fires when the server exits without a clean shutdown.
+	Disconnected() <-chan struct{}
+}
+
+// WithRemoteSession injects the reconnectable remote session (P3-3);
+// nil keeps local mode untouched.
+func WithRemoteSession(session RemoteSession) Option {
+	return func(ide *IDE) {
+		ide.remoteSession = session
+	}
 }
 
 type IDE struct {
@@ -51,6 +74,7 @@ type IDE struct {
 
 	languageServer     LanguageServer
 	fileSource         FileSource
+	remoteSession      RemoteSession
 	files              editorui.FileAccess
 	workers            sync.WaitGroup
 	cancel             context.CancelFunc
@@ -342,24 +366,65 @@ func (a *IDE) routeInput(key *tcell.EventKey) *tcell.EventKey {
 func (a *IDE) consumeActions(ctx context.Context, subscription *event.Subscription) {
 	defer close(a.actionsDone)
 	for {
+		if a.remoteSession == nil {
+			// Local sessions: one select arm is enough.
+			select {
+			case <-ctx.Done():
+				return
+			case notification, ok := <-subscription.Events:
+				if !ok {
+					return
+				}
+				a.dispatchAction(ctx, notification)
+			}
+			continue
+		}
 		select {
 		case <-ctx.Done():
 			return
+		case <-a.remoteSession.Disconnected():
+			if err := a.terminal.queueUpdate(ctx, func() {
+				a.setNotice(errors.New("remote server disconnected — Ctrl+Shift+R reconnects"))
+			}); err != nil {
+				return
+			}
 		case notification, ok := <-subscription.Events:
 			if !ok {
 				return
 			}
-			action, ok := notification.Payload.(Action)
-			if !ok {
-				continue
-			}
-			if err := a.terminal.queueUpdate(ctx, func() {
-				a.handleAction(action)
-			}); err != nil {
-				return
-			}
+			a.dispatchAction(ctx, notification)
 		}
 	}
+}
+
+// dispatchAction routes one action notification on the UI thread.
+func (a *IDE) dispatchAction(ctx context.Context, notification event.Event) {
+	action, ok := notification.Payload.(Action)
+	if !ok {
+		return
+	}
+	if err := a.terminal.queueUpdate(ctx, func() {
+		a.handleAction(action)
+	}); err != nil {
+		return
+	}
+}
+
+// reconnectRemoteServer re-spawns the gide-server child behind the same
+// adapters (P3-3). On local projects the action is a no-op.
+func (a *IDE) reconnectRemoteServer() {
+	if a.remoteSession == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), remoteReconnectTimeout)
+		defer cancel()
+		if err := a.remoteSession.Reconnect(ctx); err != nil {
+			a.setNotice(fmt.Errorf("reconnect remote server: %w", err))
+			return
+		}
+		a.setNotice(nil)
+	}()
 }
 
 func (a *IDE) handleAction(action Action) {
@@ -418,6 +483,8 @@ func (a *IDE) handleAction(action Action) {
 		a.showCommitGraph()
 	case Worktrees:
 		a.showWorktrees()
+	case ReconnectRemote:
+		a.reconnectRemoteServer()
 	default:
 		a.setNotice(errors.New("unknown action"))
 	}

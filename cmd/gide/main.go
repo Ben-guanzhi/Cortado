@@ -75,7 +75,7 @@ func runWithUI(ctx context.Context, args []string, stdout, stderr io.Writer, new
 		if loadErr != nil {
 			fmt.Fprintf(stderr, "gide: %v; using default configuration\n", loadErr)
 		}
-		settings = config.AddRecent(settings, options.remotePath)
+		settings = config.AddRemote(settings, options.remotePath)
 		if err := settingsStore.Save(ctx, settings); err != nil && ctx.Err() == nil {
 			return fmt.Errorf("save configuration: %w", err)
 		}
@@ -129,6 +129,15 @@ func runWithUI(ctx context.Context, args []string, stdout, stderr io.Writer, new
 		settings = config.AddRecent(settings, projectPath)
 		if err := settingsStore.Save(ctx, settings); err != nil {
 			return fmt.Errorf("save recent projects: %w", err)
+		}
+		// Projects previously opened in remote mode reconnect to their
+		// gide-server (connection info lives in the configuration, P3-3).
+		if settings.IsRemote(projectPath) {
+			settings = config.AddRemote(settings, projectPath)
+			if err := settingsStore.Save(ctx, settings); err != nil {
+				return fmt.Errorf("save remote projects: %w", err)
+			}
+			return runRemoteSession(ctx, projectPath, settingsStore, settings, newUI)
 		}
 	}
 }

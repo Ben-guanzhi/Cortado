@@ -19,6 +19,12 @@
   路径沙箱（`..` 穿越 / 相对路径 / 符号链接逃逸 → 1003）；`internal/remoteproto`
   提供编解码 + `Server.Dispatch` + `ResolvePath`，conformance 套件以 `net.Pipe`
   模拟 server 验证七项语义（ADR-0008，远端开发定位修订经人类拍板）
+- 远端连接信息与断线重连（P3-3）：`config.RemoteProjects` 连接信息记录
+  （`gide --remote` 与最近项目重开均标记，旧配置无字段兼容读、无迁移）；
+  `internal/remote.Session` 断线检测（EOF / 子进程退出）与重连（重新 spawn +
+  原子换入，通知处理器跨重连保值适配器）；断线期调用返回 `ErrSessionDisconnected`，
+  UI 提示「remote server disconnected」；`Ctrl+Shift+R`（`ReconnectRemote`，本地模式
+  no-op）重连；`ui.RemoteSession` 接口注入（无 import 环）
 - CLI 增强（P2-5）：`gide --wait FILE` 单文件编辑器（可作 Git 编辑器）；`gide -` 读 stdin
 - 首启设置页（P2-4）：`modal.Setup`（主题/语言/模块开关），首启自动弹出并落盘
   `firstRunComplete`；模块开关生效（Git/JDT-LS/终端可关，关闭则不启动对应子系统）

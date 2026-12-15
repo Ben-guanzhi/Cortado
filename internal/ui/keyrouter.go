@@ -37,6 +37,7 @@ const (
 	SearchEverywhere    = keymap.SearchEverywhere
 	StashPush           = keymap.StashPush
 	StashList           = keymap.StashList
+	ReconnectRemote     = keymap.ReconnectRemote
 	HistoryGraph        = keymap.HistoryGraph
 	Worktrees           = keymap.Worktrees
 )

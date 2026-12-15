@@ -87,7 +87,7 @@
 |---|---|---|
 | P3-1 ✅ | `gide-server` 独立进程：stdio/JSON-RPC 协议（**协议先定义在 `docs/spec/`，再写实现**——本仓内自持契约，不涉及 L0 跨语言生成，但沿用「spec 先行」纪律）；实现 `internal/remoteproto`（编解码 + Dispatch + 路径沙箱）+ conformance 套件（`net.Pipe` 模拟 server） | Winc winc-server / OpenIDEA ide-host |
 | P3-2 ✅ | 客户端侧：远端项目 = 本机 UI + 远端 server；文件树/LSP/Git 命令全部经 server 代理；LSP 保持在远端进程（Gode 如何做：JDT-LS 也跑在远端，零本机 Java）——已交付：`internal/remote`（客户端 + 适配器）+ `internal/remoteserver`（server handler）+ UI 注入点 + 集成测试；CLI：`gide --remote PROJECT`、`gide server <root>` | Winc/OpenIDEA |
-| P3-3 | 连接信息存配置（复用 JSONStore），断线重连 | Lithe |
+| P3-3 ✅ | 连接信息存配置（复用 JSONStore），断线重连——已交付：`config.RemoteProjects` 连接信息记录（旧配置兼容读、无迁移）、`internal/remote.Session` 断线检测 + 重连（适配器透明换入）、`ui.RemoteSession` + Ctrl+Shift+R 重连动作 | Lithe |
 
 **决策要求**：P3 是对 PROMPTS 原始约束「不实现远程开发」的**显式修订**——按本治理体规则，
 约束修订须人类拍板（同 idea-editor/go.work 处置的追认流程）。建议先做 P3-1 协议草案评审，
@@ -97,6 +97,9 @@
 > 人类拍板（`继续`）：传输选 newline-JSON（可 grep 调试，base64 传二进制）、v0.1 白名单
 > 不含 watch/push/pull（按 minor 演进）、方法面覆盖 file/git(status·stage·commit·history·
 > stash·worktree)/lsp.request 透明转发。ADR-0008 落地。
+>
+> **2026-12-12 执行记录（P3-3）**：连接信息存配置 + 断线重连完成（ADR-0008 执行记录段）。
+> P3 系列至此全部交付；协议无版本变更（客户端行为，不升 minor）。
 
 **验收**：协议文档 + conformance 测试（模拟 server）；本地 socket 冒烟；文档含安全说明（stdio vs TCP）。
 

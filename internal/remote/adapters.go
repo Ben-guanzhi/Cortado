@@ -25,11 +25,12 @@ import (
 // worktree).
 var ErrUnsupported = errors.New("operation not supported by the remote protocol yet")
 
-// NewGitService adapts the client to git.Service: every call is one
-// protocol round trip; progress notifications are forwarded to progress.
-func NewGitService(client *Client, progress func(git.OperationProgress)) git.Service {
+// NewGitService adapts the session to git.Service: every call is one
+// protocol round trip; progress notifications are forwarded to progress
+// and survive reconnects.
+func NewGitService(session *Session, progress func(git.OperationProgress)) git.Service {
 	if progress != nil {
-		client.OnNotification(remoteproto.NotificationGitProgress, func(message remoteproto.Message) {
+		session.OnNotification(remoteproto.NotificationGitProgress, func(message remoteproto.Message) {
 			var p struct {
 				Operation string `json:"operation"`
 				Message   string `json:"message"`
@@ -40,11 +41,11 @@ func NewGitService(client *Client, progress func(git.OperationProgress)) git.Ser
 			progress(git.OperationProgress{Operation: p.Operation, Message: p.Message})
 		})
 	}
-	return &gitService{client: client}
+	return &gitService{session: session}
 }
 
 type gitService struct {
-	client *Client
+	session *Session
 }
 
 func (s *gitService) Init(context.Context, string) error { return nil }
@@ -59,7 +60,7 @@ func (s *gitService) Status(ctx context.Context, _ string) (git.RepositoryStatus
 			Kind string `json:"kind"`
 		} `json:"files"`
 	}
-	if err := s.client.CallJSON(ctx, "remote.git.status", nil, &result, "status"); err != nil {
+	if err := s.session.CallJSON(ctx, "remote.git.status", nil, &result, "status"); err != nil {
 		return git.RepositoryStatus{}, err
 	}
 	status := git.RepositoryStatus{Branch: result.Branch, Ahead: result.Ahead, Behind: result.Behind}
@@ -70,7 +71,7 @@ func (s *gitService) Status(ctx context.Context, _ string) (git.RepositoryStatus
 }
 
 func (s *gitService) Stage(ctx context.Context, _ string, paths ...string) error {
-	return s.client.CallErr(ctx, "remote.git.stage", map[string]any{"paths": paths})
+	return s.session.CallErr(ctx, "remote.git.stage", map[string]any{"paths": paths})
 }
 
 func (s *gitService) Commit(ctx context.Context, _ string, options git.CommitOptions) (plumbing.Hash, error) {
@@ -81,7 +82,7 @@ func (s *gitService) Commit(ctx context.Context, _ string, options git.CommitOpt
 	var result struct {
 		Hash string `json:"hash"`
 	}
-	if err := s.client.CallJSON(ctx, "remote.git.commit", params, &result, "commit"); err != nil {
+	if err := s.session.CallJSON(ctx, "remote.git.commit", params, &result, "commit"); err != nil {
 		return plumbing.ZeroHash, err
 	}
 	return plumbing.NewHash(result.Hash), nil
@@ -91,7 +92,7 @@ func (s *gitService) Push(context.Context, string, string) error { return ErrUns
 func (s *gitService) Pull(context.Context, string, string) error { return ErrUnsupported }
 
 func (s *gitService) Checkout(ctx context.Context, _ string, branch string, create bool) error {
-	return s.client.CallErr(ctx, "remote.git.checkout", map[string]any{"branch": branch, "create": create})
+	return s.session.CallErr(ctx, "remote.git.checkout", map[string]any{"branch": branch, "create": create})
 }
 
 func (s *gitService) Branches(ctx context.Context, _ string, includeRemote bool) ([]git.BranchInfo, error) {
@@ -102,7 +103,7 @@ func (s *gitService) Branches(ctx context.Context, _ string, includeRemote bool)
 			Current bool   `json:"current"`
 		} `json:"branches"`
 	}
-	if err := s.client.CallJSON(ctx, "remote.git.branches", map[string]bool{"remote": includeRemote}, &result, "branches"); err != nil {
+	if err := s.session.CallJSON(ctx, "remote.git.branches", map[string]bool{"remote": includeRemote}, &result, "branches"); err != nil {
 		return nil, err
 	}
 	branches := make([]git.BranchInfo, 0, len(result.Branches))
@@ -121,7 +122,7 @@ func (s *gitService) Log(ctx context.Context, _ string, limit int) ([]git.Commit
 			Time    string `json:"time"`
 		} `json:"commits"`
 	}
-	if err := s.client.CallJSON(ctx, "remote.git.log", map[string]int{"limit": limit}, &result, "log"); err != nil {
+	if err := s.session.CallJSON(ctx, "remote.git.log", map[string]int{"limit": limit}, &result, "log"); err != nil {
 		return nil, err
 	}
 	commits := make([]git.CommitInfo, 0, len(result.Commits))
@@ -130,7 +131,12 @@ func (s *gitService) Log(ctx context.Context, _ string, limit int) ([]git.Commit
 		if err != nil {
 			return nil, fmt.Errorf("decode commit time %q: %w", commit.Time, err)
 		}
-		commits = append(commits, git.CommitInfo{Hash: plumbing.NewHash(commit.Hash), Author: commit.Author, Message: commit.Message, Time: when})
+		commits = append(commits, git.CommitInfo{
+			Hash:    plumbing.NewHash(commit.Hash),
+			Author:  commit.Author,
+			Message: commit.Message,
+			Time:    when,
+		})
 	}
 	return commits, nil
 }
@@ -144,7 +150,7 @@ func (s *gitService) Stashes(ctx context.Context, _ string) ([]git.StashInfo, er
 			Time    string `json:"time"`
 		} `json:"stashes"`
 	}
-	if err := s.client.CallJSON(ctx, "remote.git.stashes", nil, &result, "stashes"); err != nil {
+	if err := s.session.CallJSON(ctx, "remote.git.stashes", nil, &result, "stashes"); err != nil {
 		return nil, err
 	}
 	stashes := make([]git.StashInfo, 0, len(result.Stashes))
@@ -163,22 +169,22 @@ func (s *gitService) Stash(ctx context.Context, _ string, opts git.StashOptions)
 	var result struct {
 		Hash string `json:"hash"`
 	}
-	if err := s.client.CallJSON(ctx, "remote.git.stash", params, &result, "stash"); err != nil {
+	if err := s.session.CallJSON(ctx, "remote.git.stash", params, &result, "stash"); err != nil {
 		return plumbing.ZeroHash, err
 	}
 	return plumbing.NewHash(result.Hash), nil
 }
 
 func (s *gitService) StashApply(ctx context.Context, _ string, index int) error {
-	return s.client.CallErr(ctx, "remote.git.stashApply", map[string]int{"index": index})
+	return s.session.CallErr(ctx, "remote.git.stashApply", map[string]int{"index": index})
 }
 
 func (s *gitService) StashPop(ctx context.Context, _ string, index int) error {
-	return s.client.CallErr(ctx, "remote.git.stashPop", map[string]int{"index": index})
+	return s.session.CallErr(ctx, "remote.git.stashPop", map[string]int{"index": index})
 }
 
 func (s *gitService) StashDrop(ctx context.Context, _ string, index int) error {
-	return s.client.CallErr(ctx, "remote.git.stashDrop", map[string]int{"index": index})
+	return s.session.CallErr(ctx, "remote.git.stashDrop", map[string]int{"index": index})
 }
 
 func (s *gitService) Worktrees(ctx context.Context, _ string) ([]git.WorktreeInfo, error) {
@@ -190,7 +196,7 @@ func (s *gitService) Worktrees(ctx context.Context, _ string) ([]git.WorktreeInf
 			Detached bool   `json:"detached"`
 		} `json:"worktrees"`
 	}
-	if err := s.client.CallJSON(ctx, "remote.git.worktrees", nil, &result, "worktrees"); err != nil {
+	if err := s.session.CallJSON(ctx, "remote.git.worktrees", nil, &result, "worktrees"); err != nil {
 		return nil, err
 	}
 	worktrees := make([]git.WorktreeInfo, 0, len(result.Worktrees))
@@ -210,21 +216,21 @@ func (s *gitService) AddWorktree(ctx context.Context, _ string, path string, opt
 		Branch   string `json:"branch"`
 		Detached bool   `json:"detached"`
 	}
-	if err := s.client.CallJSON(ctx, "remote.git.addWorktree", params, &result, "add worktree"); err != nil {
+	if err := s.session.CallJSON(ctx, "remote.git.addWorktree", params, &result, "add worktree"); err != nil {
 		return git.WorktreeInfo{}, err
 	}
 	return git.WorktreeInfo{Name: result.Name, Path: result.Path, Branch: result.Branch, Detached: result.Detached}, nil
 }
 
 func (s *gitService) RemoveWorktree(ctx context.Context, _ string, nameOrPath string, force bool) error {
-	return s.client.CallErr(ctx, "remote.git.removeWorktree", map[string]any{"nameOrPath": nameOrPath, "force": force})
+	return s.session.CallErr(ctx, "remote.git.removeWorktree", map[string]any{"nameOrPath": nameOrPath, "force": force})
 }
 
-// NewLanguageServer adapts the client to ui.LanguageServer: every LSP method
-// is one remote.lsp.* round trip; JDT-LS runs server-side (spec §1).
-func NewLanguageServer(client *Client) ui.LanguageServer {
-	server := &languageServer{client: client}
-	client.OnNotification(remoteproto.NotificationLSPDiagnostics, func(message remoteproto.Message) {
+// NewLanguageServer adapts the session to ui.LanguageServer: every LSP
+// method is one remote.lsp.* round trip; JDT-LS runs server-side (spec §1).
+func NewLanguageServer(session *Session) ui.LanguageServer {
+	server := &languageServer{session: session}
+	session.OnNotification(remoteproto.NotificationLSPDiagnostics, func(message remoteproto.Message) {
 		var p struct {
 			URI         string                `json:"uri"`
 			Diagnostics []protocol.Diagnostic `json:"diagnostics"`
@@ -240,7 +246,7 @@ func NewLanguageServer(client *Client) ui.LanguageServer {
 }
 
 type languageServer struct {
-	client *Client
+	session *Session
 
 	mu            sync.Mutex
 	state         lsp.ActivationState
@@ -254,7 +260,7 @@ func (s *languageServer) Activate(ctx context.Context) error {
 		State string `json:"state"`
 		Error string `json:"error"`
 	}
-	if err := s.client.CallJSON(ctx, remoteproto.MethodLSPActivate, nil, &result, "activate"); err != nil {
+	if err := s.session.CallJSON(ctx, remoteproto.MethodLSPActivate, nil, &result, "activate"); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -287,7 +293,7 @@ func (s *languageServer) ActivationError() error {
 }
 
 func (s *languageServer) DidOpen(ctx context.Context, document lsp.Document) error {
-	return s.client.CallErr(ctx, "remote.lsp.open", map[string]any{
+	return s.session.CallErr(ctx, "remote.lsp.open", map[string]any{
 		"uri":        string(document.URI),
 		"languageId": document.LanguageID,
 		"version":    document.Version,
@@ -307,7 +313,7 @@ func (s *languageServer) DidChangeContent(ctx context.Context, uri protocol.Docu
 		}
 		wire = append(wire, entry)
 	}
-	return s.client.CallErr(ctx, "remote.lsp.change", map[string]any{
+	return s.session.CallErr(ctx, "remote.lsp.change", map[string]any{
 		"uri":     string(uri),
 		"version": version,
 		"changes": wire,
@@ -315,7 +321,7 @@ func (s *languageServer) DidChangeContent(ctx context.Context, uri protocol.Docu
 }
 
 func (s *languageServer) DidClose(ctx context.Context, uri protocol.DocumentURI) error {
-	return s.client.CallErr(ctx, "remote.lsp.close", map[string]string{"uri": string(uri)})
+	return s.session.CallErr(ctx, "remote.lsp.close", map[string]string{"uri": string(uri)})
 }
 
 func (s *languageServer) Completion(ctx context.Context, uri protocol.DocumentURI, position protocol.Position) (protocol.CompletionList, error) {
@@ -323,7 +329,7 @@ func (s *languageServer) Completion(ctx context.Context, uri protocol.DocumentUR
 		"textDocument": map[string]string{"uri": string(uri)},
 		"position":     position,
 	}
-	raw, err := s.client.CallRaw(ctx, remoteproto.MethodLSPRequest, map[string]any{
+	raw, err := s.session.CallRaw(ctx, remoteproto.MethodLSPRequest, map[string]any{
 		"method": "textDocument/completion",
 		"params": params,
 	})
@@ -338,7 +344,7 @@ func (s *languageServer) Definition(ctx context.Context, uri protocol.DocumentUR
 		"textDocument": map[string]string{"uri": string(uri)},
 		"position":     position,
 	}
-	raw, err := s.client.CallRaw(ctx, remoteproto.MethodLSPRequest, map[string]any{
+	raw, err := s.session.CallRaw(ctx, remoteproto.MethodLSPRequest, map[string]any{
 		"method": "textDocument/definition",
 		"params": params,
 	})
@@ -349,7 +355,7 @@ func (s *languageServer) Definition(ctx context.Context, uri protocol.DocumentUR
 }
 
 func (s *languageServer) WorkspaceSymbols(ctx context.Context, query string) ([]protocol.SymbolInformation, error) {
-	raw, err := s.client.CallRaw(ctx, remoteproto.MethodLSPRequest, map[string]any{
+	raw, err := s.session.CallRaw(ctx, remoteproto.MethodLSPRequest, map[string]any{
 		"method": "workspace/symbol",
 		"params": map[string]string{"query": query},
 	})
@@ -371,17 +377,17 @@ func (s *languageServer) Diagnostics(uri protocol.DocumentURI) []protocol.Diagno
 
 func (s *languageServer) Close(context.Context) error { return nil }
 
-// NewFileAccess adapts the client to editor file I/O (remote.file.*).
-func NewFileAccess(client *Client) editorui.FileAccess {
-	return &fileAccess{client: client}
+// NewFileAccess adapts the session to editor file I/O (remote.file.*).
+func NewFileAccess(session *Session) editorui.FileAccess {
+	return &fileAccess{session: session}
 }
 
 type fileAccess struct {
-	client *Client
+	session *Session
 }
 
 func (f *fileAccess) Read(ctx context.Context, path string) ([]byte, error) {
-	raw, err := f.client.CallRaw(ctx, remoteproto.MethodFileRead, map[string]string{"path": path})
+	raw, err := f.session.CallRaw(ctx, remoteproto.MethodFileRead, map[string]string{"path": path})
 	if err != nil {
 		return nil, err
 	}
@@ -395,14 +401,14 @@ func (f *fileAccess) Read(ctx context.Context, path string) ([]byte, error) {
 }
 
 func (f *fileAccess) Write(ctx context.Context, path string, content []byte) error {
-	return f.client.CallErr(ctx, remoteproto.MethodFileWrite, map[string]string{
+	return f.session.CallErr(ctx, remoteproto.MethodFileWrite, map[string]string{
 		"path":    path,
 		"content": base64.StdEncoding.EncodeToString(content),
 	})
 }
 
 func (f *fileAccess) Stat(ctx context.Context, path string) (editorui.FileInfo, error) {
-	raw, err := f.client.CallRaw(ctx, remoteproto.MethodFileStat, map[string]string{"path": path})
+	raw, err := f.session.CallRaw(ctx, remoteproto.MethodFileStat, map[string]string{"path": path})
 	if err != nil {
 		return editorui.FileInfo{}, err
 	}
@@ -418,18 +424,19 @@ func (f *fileAccess) Stat(ctx context.Context, path string) (editorui.FileInfo, 
 	return info, nil
 }
 
-// NewFileLister adapts the client to ui.FileSource (Search Everywhere on a
+// NewFileLister adapts the session to ui.FileSource (Search Everywhere on a
 // remote project walks the server-side tree via remote.file.list).
-func NewFileLister(client *Client) ui.FileSource {
-	return &fileLister{client: client}
+func NewFileLister(session *Session) ui.FileSource {
+	return &fileLister{session: session}
 }
 
 type fileLister struct {
-	client *Client
+	session *Session
 }
 
 func (f *fileLister) List(ctx context.Context) ([]string, error) {
-	raw, err := f.client.CallRaw(ctx, remoteproto.MethodFileList, map[string]string{"path": f.client.Root()})
+	root := f.session.Client().Root()
+	raw, err := f.session.CallRaw(ctx, remoteproto.MethodFileList, map[string]string{"path": root})
 	if err != nil {
 		return nil, err
 	}
@@ -482,27 +489,4 @@ func parseState(value string) lsp.ActivationState {
 	default:
 		return lsp.NotChecked
 	}
-}
-
-// CallJSON performs one request and decodes the result into target.
-func (c *Client) CallJSON(ctx context.Context, method string, params any, target any, label string) error {
-	raw, err := c.Call(ctx, method, params)
-	if err != nil {
-		return err
-	}
-	if err := json.Unmarshal(raw, target); err != nil {
-		return fmt.Errorf("decode %s response: %w", label, err)
-	}
-	return nil
-}
-
-// CallErr performs one request that must return an empty result.
-func (c *Client) CallErr(ctx context.Context, method string, params any) error {
-	_, err := c.Call(ctx, method, params)
-	return err
-}
-
-// CallRaw performs one request and returns the raw result body.
-func (c *Client) CallRaw(ctx context.Context, method string, params any) (json.RawMessage, error) {
-	return c.Call(ctx, method, params)
 }

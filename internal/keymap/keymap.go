@@ -33,6 +33,7 @@ const (
 	SearchEverywhere    Action = "SearchEverywhere"
 	StashPush           Action = "StashPush"
 	StashList           Action = "StashList"
+	ReconnectRemote     Action = "ReconnectRemote"
 	HistoryGraph        Action = "HistoryGraph"
 	Worktrees           Action = "Worktrees"
 )
@@ -49,8 +50,9 @@ func (a Action) String() string {
 		NewProject: "New Spring Boot project", CycleTheme: "Cycle color theme",
 		RecentProjects: "Recent projects", SearchEverywhere: "Search everywhere",
 		StashPush: "Stash changes", StashList: "Stash manager",
-		HistoryGraph: "Commit graph",
-		Worktrees:    "Worktree manager",
+		ReconnectRemote: "Reconnect remote server",
+		HistoryGraph:    "Commit graph",
+		Worktrees:       "Worktree manager",
 	}
 	if label, ok := labels[a]; ok {
 		return label
@@ -62,7 +64,7 @@ func Actions() []Action {
 	return []Action{Save, Close, Push, Pull, GotoDefinition, Completion, SearchReplace, ToggleTree,
 		Commit, SwitchBranch, History, StageResolved, Build, ResolveDependencies, Run, Stop,
 		ClearConsole, NewProject, CycleTheme, RecentProjects, SearchEverywhere,
-		StashPush, StashList, HistoryGraph, Worktrees}
+		StashPush, StashList, HistoryGraph, Worktrees, ReconnectRemote}
 }
 
 type Binding struct {
@@ -144,6 +146,7 @@ func Defaults() map[string]Binding {
 	add(StashList, 0, tcell.ModCtrl|tcell.ModShift, 'd')
 	add(HistoryGraph, 0, tcell.ModCtrl|tcell.ModShift, 'h')
 	add(Worktrees, 0, tcell.ModCtrl|tcell.ModShift, 'w')
+	add(ReconnectRemote, 0, tcell.ModCtrl|tcell.ModShift, 'r')
 	return bindings
 }
 

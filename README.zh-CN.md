@@ -30,6 +30,8 @@ Cortado 坚持单二进制承诺：一个可执行文件、一个终端、首帧
 （[docs/spec/remote-protocol.md](docs/spec/remote-protocol.md)，ADR-0008）。
 v0.1 中 build / run / 新项目仅在本地模式可用（远端模式给提示）；watch、
 push/pull 等按 minor 版本后续演进。`gide server <root>` 也可独立运行调试协议。
+连接信息记入配置（`remoteProjects`）：最近项目里重开远端项目自动重连；
+服务器中途崩溃时给出提示，Ctrl+Shift+R 重新拉起（同一套适配器透明续用）。
 
 ## 环境要求
 
@@ -61,7 +63,9 @@ make release        # 六个目标 + SHA256SUMS（打包需要 runtime.zip）
 
 见 [`docs/EVOLUTION-PLAN-2026-12.md`](docs/EVOLUTION-PLAN-2026-12.md)。摘要：
 先做性能预算与 AI 协作纪律（P0），再做 LSP 按需挂载与编辑器内核解耦（P1），
-然后是 Search-everywhere 与更完整的 Git 体验（P2）。远端开发（P3）进行中：
+然后是 Search-everywhere 与更完整的 Git 体验（P2）。远端开发（P3）已交付：
+协议 v0.1 + 客户端全链路 + 连接信息与断线重连（[ADR-0008](docs/DECISIONS/0008-remote-development-p3.md)）；
+watch / push/pull 按信号触发 minor 演进（P4 之后）。
 线协议 v0.1（docs/spec/remote-protocol.md）与 conformance 套件已落地，
 客户端/服务端集成（P3-2）随后；自更新已规划、未排期（P4）。
 

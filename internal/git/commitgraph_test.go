@@ -67,7 +67,7 @@ func TestRenderCommitGraphMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Side branch: side branch off base, one commit.
-	if err := repo.Storer.SetReference(plumbing.NewHashReference(plumbing.ReferenceName("refs/heads/side"), base), ); err != nil {
+	if err := repo.Storer.SetReference(plumbing.NewHashReference(plumbing.ReferenceName("refs/heads/side"), base)); err != nil {
 		t.Fatal(err)
 	}
 	if err := worktree.Checkout(&ggit.CheckoutOptions{Branch: "refs/heads/side", Force: true}); err != nil {

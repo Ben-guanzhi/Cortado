@@ -46,9 +46,13 @@ func runServer(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	return nil
 }
 
-// runRemoteSession implements `gide --remote <path>`: the desktop UI runs
-// locally while file tree / LSP / Git operations are proxied to a gide-server
-// child process spawned for the project (ADR-0008).
+// runRemoteSession implements `gide --remote <path>` and the remote branch
+// of the recent-project picker: the desktop UI runs locally while file
+// tree / LSP / Git operations are proxied to a gide-server child process
+// (ADR-0008). The session is reconnectable (P3-3): a crashed server is
+// reported to the UI and Ctrl+Shift+R swaps in a fresh child behind the
+// same adapters; connection info (this path as a remote project) is
+// recorded in the configuration so reopening reconnects automatically.
 func runRemoteSession(ctx context.Context, remoteRoot string, settingsStore config.Store, settings config.Config, newUI func(string, *event.Bus, ...ui.Option) ui.App) error {
 	absoluteRoot, err := filepath.Abs(remoteRoot)
 	if err != nil {
@@ -58,12 +62,14 @@ func runRemoteSession(ctx context.Context, remoteRoot string, settingsStore conf
 	if executableErr != nil {
 		return fmt.Errorf("locate gide binary: %w", executableErr)
 	}
-	client, err := remote.Open(ctx, executable, absoluteRoot)
-	if err != nil {
+	session := remote.NewSession(func(spawnCtx context.Context) (*remote.Client, error) {
+		return remote.Open(spawnCtx, executable, absoluteRoot)
+	})
+	if err := session.Run(ctx); err != nil {
 		return err
 	}
 	lifecycle := app.NewLifecycle(
-		app.NamedService{Name: "remote server", Service: &remoteLifecycle{client: client}},
+		app.NamedService{Name: "remote session", Service: &remoteLifecycle{session: session}},
 	)
 	defer func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGracePeriod)
@@ -75,45 +81,35 @@ func runRemoteSession(ctx context.Context, remoteRoot string, settingsStore conf
 	}()
 
 	bus := event.New(64)
-	projectEvents, subscribeErr := bus.Subscribe(context.Background(), event.ProjectOpened)
-	if subscribeErr != nil {
-		return subscribeErr
-	}
-	defer projectEvents.Unsubscribe()
 
-	languageServer := remote.NewLanguageServer(client)
-	gitService := remote.NewGitService(client, func(progress git.OperationProgress) {
+	languageServer := remote.NewLanguageServer(session)
+	gitService := remote.NewGitService(session, func(progress git.OperationProgress) {
 		_ = bus.Publish(ctx, event.Event{Type: event.GitOperationProgress, Payload: progress})
 	})
 	uiOptions := []ui.Option{
 		ui.WithLanguageServer(languageServer),
 		ui.WithProjectRoot(absoluteRoot),
 		ui.WithGitService(gitService, absoluteRoot),
-		ui.WithFileAccess(remote.NewFileAccess(client)),
-		ui.WithFileSource(remote.NewFileLister(client)),
+		ui.WithFileAccess(remote.NewFileAccess(session)),
+		ui.WithFileSource(remote.NewFileLister(session)),
+		ui.WithRemoteSession(session),
 		ui.WithRunner(nil, nil, absoluteRoot),
 		ui.WithBuilder(nil, absoluteRoot, errors.New("build is not available in remote mode")),
 		ui.WithProjectInitializer(nil, absoluteRoot),
 	}
 	userInterface := newUI(filepath.Base(absoluteRoot), bus, uiOptions...)
+	// A remote project opened from the recent picker is terminal for this
+	// invocation (mirroring the --remote flag): run one session, then exit.
 	runErr := userInterface.Run(ctx)
-	select {
-	case notification := <-projectEvents.Events:
-		path, ok := notification.Payload.(string)
-		if !ok || path == "" {
-			return errors.Join(runErr, errors.New("project open event has no path"))
-		}
-	default:
-	}
 	return runErr
 }
 
-// remoteLifecycle adapts the protocol client to app.Service for shutdown
+// remoteLifecycle adapts the remote session to app.Service for shutdown
 // ordering (shut down the UI first, then the server process).
 type remoteLifecycle struct {
-	client *remote.Client
+	session *remote.Session
 }
 
 func (r *remoteLifecycle) Close(ctx context.Context) error {
-	return r.client.Close()
+	return r.session.Close()
 }

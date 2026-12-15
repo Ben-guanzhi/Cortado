@@ -37,6 +37,10 @@ process over the newline-delimited JSON-RPC protocol v0.1
   mode; protocol extensions (watch, push/pull) land as minor versions.
 - The server doubles as an embeddable endpoint: `gide server <root>` is also
   runnable standalone for debugging the protocol.
+- Connection info is recorded in the configuration: reopening a remote
+  project (recent projects) reconnects to its server automatically. If the
+  server dies mid-session the UI shows a notice; Ctrl+Shift+R spawns a fresh
+  `gide-server` behind the same adapters (P3-3).
 
 ## Requirements
 

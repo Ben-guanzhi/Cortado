@@ -47,6 +47,7 @@ type Client struct {
 	notifications chan *remoteproto.Message
 	handlers      map[string][]func(remoteproto.Message)
 	done          chan struct{}
+	doneOnce      sync.Once
 	waitErr       chan error
 
 	custom bool // withStreams: no child process behind these streams
@@ -123,7 +124,7 @@ func (c *Client) waitLoop() {
 	c.closed = true
 	c.mu.Unlock()
 	c.waitErr <- err
-	close(c.done)
+	c.doneOnce.Do(func() { close(c.done) })
 }
 
 // handshake sends the mandatory first message and verifies the server
@@ -161,9 +162,14 @@ func (c *Client) handshake(ctx context.Context) error {
 }
 
 // readLoop consumes the server's stdout: responses are matched to pending
-// calls by id; everything else is a server-initiated notification.
+// calls by id; everything else is a server-originated notification.
 func (c *Client) readLoop() {
-	defer close(c.notifications)
+	defer func() {
+		close(c.notifications)
+		// EOF is server exit for in-process servers (no waitLoop); the
+		// once guards the process reaper path.
+		c.doneOnce.Do(func() { close(c.done) })
+	}()
 	scanner := bufio.NewScanner(c.stdout)
 	scanner.Buffer(make([]byte, 0, 64*1024), maxMessageSize)
 	for scanner.Scan() {
