@@ -44,3 +44,23 @@ Lithe（连接信息配置 + 重连）、Gode（JDT-LS 留远端，本机零 Jav
  统一的 Service 接口；断线重连（P3-3）依赖连接信息配置（复用 JSONStore）；
 - 回滚：协议版本号隔离 v1，客户端检测不支持即降级本地模式；P3-2 未落地前
   gide-server 仅是库（`internal/remoteproto`），无运行时副作用。
+
+## 执行记录（P3-2，2026-12-12）
+
+客户端侧落地：
+
+- `internal/remote`：协议客户端（spawn `gide server <root>` 子进程、握手、
+  按 id 配对响应、服务端通知分发、shutdown 序列）；适配器把协议适配到既有
+  接口（`git.Service`、`ui.LanguageServer`、`editor.FileAccess`、`ui.FileSource`），
+  UI 只面对统一 Service 接口，本地/远端双模式共用同一套 UI 代码；
+- `internal/remoteserver`：server 侧 handler 全套（file 沙箱三方法 + file.stat、
+  git 走 `internal/git` Service、lsp 惰性激活 + 透明转发 + 文档同步、
+  git.progress / lsp.diagnostics 通知转发）；
+- UI 注入点：编辑器文件读写（`editor.FileAccess`）、Search Everywhere
+  （`ui.FileSource`）、定义跳转存在性检查（`FileAccess.Stat`）；build / run /
+  新项目在建面提供守卫提示，不引入本地 Maven/Gradle/Java 依赖；
+- 协议增补（minor）：`remote.file.stat`；`remote.git.stash` v0.1 不支持 paths
+  （传了返回 InvalidParams）；通知面明确 `remote.lsp.diagnostics`；
+- 验证：集成测试（真实 server + 真实 go-git 仓库 + 适配器全链路：文件读写/
+  列表/stat、git status/stage/commit/log/stash/stashPop/worktree 增删、
+  路径穿越 1003、非 Java 项目惰性激活拒绝文档同步），`-race` 全绿。

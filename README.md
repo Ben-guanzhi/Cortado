@@ -25,6 +25,19 @@ one executable, one terminal, startup under 300 ms to the first frame.
 | Configuration | Themes, per-action keymap overrides, recent projects — persisted as JSON |
 | Extensibility | LSP servers are external processes; editor core is a view-free package (`internal/editor-core`) behind the `ui.App` interface for future renderers |
 
+## Remote development
+
+`gide --remote PROJECT` opens a remote project: the desktop UI stays local
+while the file tree, Git, and the language server (JDT-LS, Java stays on the
+remote side — zero local Java) run inside a `gide server PROJECT` child
+process over the newline-delimited JSON-RPC protocol v0.1
+([docs/spec/remote-protocol.md](docs/spec/remote-protocol.md), ADR-0008).
+
+- Build/run/new-project stay local-only in v0.1 and show a notice in remote
+  mode; protocol extensions (watch, push/pull) land as minor versions.
+- The server doubles as an embeddable endpoint: `gide server <root>` is also
+  runnable standalone for debugging the protocol.
+
 ## Requirements
 
 - **Runtime:** a terminal emulator with 256-color support (tmux/screen friendly).

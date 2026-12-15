@@ -26,6 +26,7 @@ type Server struct {
 	mu         sync.Mutex
 	handshaken bool
 	shutdown   bool
+	writeMu    sync.Mutex // serializes writes from Serve and NotifyNow
 }
 
 // Dispatch processes one client message and returns the response to write.
@@ -121,37 +122,49 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		if err := json.Unmarshal(scanner.Bytes(), &msg); err != nil {
 			// Parse error: id is unknown, respond null per JSON-RPC.
 			resp := Message{JSONRPC: "2.0", Error: NewError(CodeParseError, "invalid JSON: %v", err)}
-			if data, mErr := resp.Encode(); mErr == nil {
-				if _, wErr := out.Write(data); wErr != nil {
-					return wErr
-				}
-			}
+			s.writeMessage(out, resp)
 			continue
 		}
 		if resp := s.Dispatch(msg); resp != nil {
-			data, err := resp.Encode()
-			if err != nil {
-				return err
-			}
-			if _, err := out.Write(data); err != nil {
-				return err
-			}
+			s.writeMessage(out, *resp)
 		}
 		if !exited && s.shuttingDown() {
 			// After the exit notification the server keeps the stdio loop alive
 			// only to reject racing requests with 1004 (spec §4.5); it exits
 			// when the pipe closes.
-			exit := Message{JSONRPC: "2.0", Method: Namespace + "server.exit"}
-			data, err := exit.Encode()
-			if err != nil {
-				return err
-			}
-			if _, err := out.Write(data); err != nil {
-				return err
-			}
+			s.writeMessage(out, Message{JSONRPC: "2.0", Method: NotificationServerExit})
 			exited = true
 		}
 	}
+}
+
+// NotifyNow writes one server-initiated notification on the wire. It is used
+// for the notifications the server originates itself (git.progress,
+// lsp.diagnostics, spec §3) while a request is being processed elsewhere.
+// Safe for concurrent use; writes are serialized with the Serve loop.
+func (s *Server) NotifyNow(out io.Writer, method string, params json.RawMessage) error {
+	if params == nil {
+		params = json.RawMessage(`{}`)
+	}
+	data, err := (&Message{JSONRPC: "2.0", Method: method, Params: params}).Encode()
+	if err != nil {
+		return err
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err = out.Write(data)
+	return err
+}
+
+// writeMessage encodes and writes one message under the write lock.
+func (s *Server) writeMessage(out io.Writer, msg Message) {
+	data, err := msg.Encode()
+	if err != nil {
+		return
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, _ = out.Write(data)
 }
 
 func (s *Server) reply(msg *Message, err *Error) *Message {

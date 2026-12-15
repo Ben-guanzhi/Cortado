@@ -50,6 +50,8 @@ type IDE struct {
 	treeVisible  bool
 
 	languageServer     LanguageServer
+	fileSource         FileSource
+	files              editorui.FileAccess
 	workers            sync.WaitGroup
 	cancel             context.CancelFunc
 	editorDiagnostics  []editorui.Diagnostic
@@ -76,7 +78,7 @@ type IDE struct {
 	buildCancel        context.CancelFunc
 	buildStatus        build.BuildStatus
 	buildConsole       console.Console
-	initialFile string // file opened right after startup (gide -)
+	initialFile        string // file opened right after startup (gide -)
 	runOptions         runOptions
 	runConfigSource    string // project root when .gide/run.json is active
 	runConsole         console.Console
@@ -440,12 +442,16 @@ func (a *IDE) currentFocus() tview.Primitive {
 }
 
 func (a *IDE) newEditor() *editorui.Component {
-	component := editorui.New(
+	options := []editorui.Option{
 		editorui.WithBus(a.router.bus),
 		editorui.WithUpdater(func(update func()) error {
 			return a.terminal.queueUpdate(context.Background(), update)
 		}),
-	)
+	}
+	if a.files != nil {
+		options = append(options, editorui.WithFileAccess(a.files))
+	}
+	component := editorui.New(options...)
 	component.SetPlaceholder(fmt.Sprintf("Welcome to %s\n\nCtrl+S  Save\nCtrl+F  Search and replace\nCtrl+W  Close\nCtrl+G  Git commit\nCtrl+P  Push / Ctrl+Shift+P  Pull\nCtrl+Shift+B  Switch branch\nCtrl+H  Git history\nCtrl+F9  Build / Ctrl+Shift+F9  Resolve dependencies\nCtrl+R  Run / Ctrl+C  Stop\nCtrl+L  Clear console\nCtrl+N  New Spring Boot project\nF10  Cycle theme\nCtrl+O  Recent projects\nCtrl+E  Search everywhere", a.projectName))
 	component.SetChangedHandler(func(dirty bool) {
 		a.syncDocument(component)

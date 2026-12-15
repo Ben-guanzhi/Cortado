@@ -86,7 +86,7 @@
 | # | 改动 | 参照 |
 |---|---|---|
 | P3-1 ✅ | `gide-server` 独立进程：stdio/JSON-RPC 协议（**协议先定义在 `docs/spec/`，再写实现**——本仓内自持契约，不涉及 L0 跨语言生成，但沿用「spec 先行」纪律）；实现 `internal/remoteproto`（编解码 + Dispatch + 路径沙箱）+ conformance 套件（`net.Pipe` 模拟 server） | Winc winc-server / OpenIDEA ide-host |
-| P3-2 | 客户端侧：远端项目 = 本机 UI + 远端 server；文件树/LSP/Git 命令全部经 server 代理；LSP 保持在远端进程（Gode 如何做：JDT-LS 也跑在远端，零本机 Java） | Winc/OpenIDEA |
+| P3-2 ✅ | 客户端侧：远端项目 = 本机 UI + 远端 server；文件树/LSP/Git 命令全部经 server 代理；LSP 保持在远端进程（Gode 如何做：JDT-LS 也跑在远端，零本机 Java）——已交付：`internal/remote`（客户端 + 适配器）+ `internal/remoteserver`（server handler）+ UI 注入点 + 集成测试；CLI：`gide --remote PROJECT`、`gide server <root>` | Winc/OpenIDEA |
 | P3-3 | 连接信息存配置（复用 JSONStore），断线重连 | Lithe |
 
 **决策要求**：P3 是对 PROMPTS 原始约束「不实现远程开发」的**显式修订**——按本治理体规则，

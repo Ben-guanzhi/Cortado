@@ -107,6 +107,26 @@ func isSkipAll(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "SkipAll")
 }
 
+// FileSource supplies the file set for Search Everywhere. The local source
+// walks the disk; the remote source lists through remote.file.list so search
+// works identically on a remote project.
+type FileSource interface {
+	List(ctx context.Context) ([]string, error)
+}
+
+// newLocalFileSource wraps the disk walk behind FileSource.
+func newLocalFileSource(root string) FileSource {
+	return localFileSource{root: root}
+}
+
+type localFileSource struct {
+	root string
+}
+
+func (s localFileSource) List(ctx context.Context) ([]string, error) {
+	return projectFiles(ctx, s.root)
+}
+
 const maxSearchResults = 50
 
 // rankSearchEntries merges file/symbol/action candidates for one query.
@@ -173,7 +193,13 @@ func (a *IDE) showSearchEverywhere() {
 		return
 	}
 	gather := func(ctx context.Context) ([]searchEntry, error) {
-		files, err := projectFiles(ctx, a.projectRoot)
+		var files []string
+		var err error
+		if a.fileSource != nil {
+			files, err = a.fileSource.List(ctx)
+		} else {
+			files, err = projectFiles(ctx, a.projectRoot)
+		}
 		if err != nil {
 			return nil, err
 		}

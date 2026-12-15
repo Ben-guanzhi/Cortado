@@ -44,7 +44,9 @@
 ```
 
 - 客户端发的通知：仅 `remote.client.ping`（保活，server 回 `remote.server.pong`）。
-- server 发的通知：`remote.git.progress`、`remote.lsp.log`、`remote.server.exit`。
+- server 发的通知：`remote.git.progress`（Git 操作进度，Git 面板进度条）、
+  `remote.lsp.diagnostics`（`{uri, diagnostics[]}`，JDT-LS 诊断推送）、
+  `remote.server.exit`。
 
 ## 4. 握手与生命周期
 
@@ -71,6 +73,7 @@
 | `remote.file.read` | `{path}` | `{content: base64}` |
 | `remote.file.write` | `{path, content: base64}` | `{}` |
 | `remote.file.list` | `{path, recursive?}` | `{entries: [{path, dir, size, mode}]}` |
+| `remote.file.stat` | `{path}` | `{exists, dir, size}` |
 
 ### git（高层意图，禁止转发 shell）
 
@@ -83,7 +86,7 @@
 | `remote.git.checkout` | `{branch, create?}` | `{}` |
 | `remote.git.log` | `{limit?}` | `{commits: [{hash, author, message, time}]}` |
 | `remote.git.stashes` | `{}` | `{stashes: [{index, hash, message, time}]}` |
-| `remote.git.stash` | `{paths?, untracked?, message?}` | `{hash}` |
+| `remote.git.stash` | `{untracked?, message?}`（v0.1 不支持 paths，传了返回 InvalidParams） | `{hash}` |
 | `remote.git.stashApply` | `{index}` | `{}` |
 | `remote.git.stashPop` | `{index}` | `{}` |
 | `remote.git.stashDrop` | `{index}` | `{}` |
@@ -97,14 +100,23 @@ Git 全部走已有 `internal/git` Service 实现（不新增逻辑，server 只
 
 | 方法 | params | result |
 |---|---|---|
+| `remote.lsp.activate` | `{}` | `{java, state}`（state: checking-java/starting/importing/activating-spring/ready/failed/not-checked） |
 | `remote.lsp.request` | `{method, params}` → 透传 LSP 请求 | `{result, error?}`（JSON-RPC 响应原文） |
+| `remote.lsp.open` | `{uri, languageId, version, text}` | `{}` |
+| `remote.lsp.change` | `{uri, version, changes: [{range?, rangeLength?, text}]}` | `{}` |
+| `remote.lsp.close` | `{uri}` | `{}` |
 
 `remote.lsp.request` 是**透明转发**：server 侧持有 LSP 连接，把请求原样
 交给远端语言服务器，响应原样回传。客户端不知道远端是 JDT-LS 还是别的。
+`textDocument/completion`、`textDocument/definition`、`workspace/symbol` 三类有类型化
+wire 编解码（避免手写 JSON 对拍）；其余方法原样透传。
 
 watch / push / pull / fetch 等 v0.1 未列：需要时按 minor 版本新增
 （`remote.git.push` 等），v0.1 阶段 Git 操作以 status/stage/commit/history
 + stash + worktree 为主，面板级操作（push/pull）走 UI 侧提示手动执行。
+`remote.lsp.activate` 在首次 LSP 使用时惰性启动服务端语言服务器（按需挂载，
+仅 Java 项目会真正启动 JDT-LS；非 Java 项目返回 `{java: false, state: "not-checked"}`，
+文档同步操作对非 Java 项目返回 NotFound）。
 
 ## 6. 错误码
 

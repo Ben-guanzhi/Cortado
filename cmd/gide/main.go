@@ -39,6 +39,9 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if len(args) > 0 && args[0] == "server" {
+		return runServer(ctx, args[1:], stdout, stderr)
+	}
 	return runWithUI(ctx, args, stdout, stderr, ui.New)
 }
 
@@ -57,6 +60,26 @@ func runWithUI(ctx context.Context, args []string, stdout, stderr io.Writer, new
 
 	if options.waitPath != "" {
 		return runWaitEditor(ctx, options.waitPath)
+	}
+
+	if options.remotePath != "" {
+		settingsPath := options.configPath
+		if settingsPath == "" {
+			settingsPath, err = config.DefaultPath()
+			if err != nil {
+				return err
+			}
+		}
+		settingsStore := config.NewJSONStore(settingsPath)
+		settings, loadErr := settingsStore.Load(ctx)
+		if loadErr != nil {
+			fmt.Fprintf(stderr, "gide: %v; using default configuration\n", loadErr)
+		}
+		settings = config.AddRecent(settings, options.remotePath)
+		if err := settingsStore.Save(ctx, settings); err != nil && ctx.Err() == nil {
+			return fmt.Errorf("save configuration: %w", err)
+		}
+		return runRemoteSession(ctx, options.remotePath, settingsStore, settings, newUI)
 	}
 
 	initialFile := ""
@@ -179,6 +202,7 @@ type options struct {
 	showVersion bool
 	waitPath    string
 	initialFile string
+	remotePath  string
 }
 
 func parseArgs(args []string, stderr io.Writer) (options, error) {
@@ -187,17 +211,18 @@ func parseArgs(args []string, stderr io.Writer) (options, error) {
 	showVersion := flags.Bool("version", false, "print the GoIDE version")
 	configPath := flags.String("config", "", "configuration JSON path")
 	waitPath := flags.String("wait", "", "edit FILE and exit when saved (git editor mode)")
+	remotePath := flags.String("remote", "", "open PROJECT on a remote gide-server (protocol v0.1)")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
 	}
 	if flags.NArg() > 1 {
-		return options{}, errors.New("usage: gide [project path] | gide --wait FILE")
+		return options{}, errors.New("usage: gide [project path] | gide --wait FILE | gide --remote PROJECT")
 	}
 	projectPath := "."
 	if flags.NArg() == 1 {
 		projectPath = flags.Arg(0)
 	}
-	return options{projectPath: projectPath, configPath: *configPath, showVersion: *showVersion, waitPath: *waitPath}, nil
+	return options{projectPath: projectPath, configPath: *configPath, showVersion: *showVersion, waitPath: *waitPath, remotePath: *remotePath}, nil
 }
 
 func resolveProjectPath(path string) (string, error) {

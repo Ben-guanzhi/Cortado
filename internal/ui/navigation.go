@@ -262,6 +262,19 @@ func (a *IDE) chooseDefinition(component *editorui.Component, locations []protoc
 	}
 }
 
+// statDefinitionSource checks definition source availability: the injected
+// FileAccess in remote mode, the local stat in local mode.
+func (a *IDE) statDefinitionSource(path string) (editorui.FileInfo, error) {
+	if a.files != nil {
+		return a.files.Stat(a.inputCtx, path)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return editorui.FileInfo{Exists: false}, nil
+	}
+	return editorui.FileInfo{Exists: true, IsDir: info.IsDir(), Size: info.Size()}, nil
+}
+
 func (a *IDE) navigateToDefinition(component *editorui.Component, location protocol.Location) {
 	filename := location.URI.Filename()
 	line := int(location.Range.Start.Line) + 1
@@ -271,8 +284,8 @@ func (a *IDE) navigateToDefinition(component *editorui.Component, location proto
 		a.application.SetFocus(a.editor)
 		return
 	}
-	info, err := os.Stat(filename)
-	if err != nil || !info.Mode().IsRegular() {
+	info, _ := a.statDefinitionSource(filename)
+	if !info.Exists || info.IsDir {
 		a.setNotice(fmt.Errorf("definition source is not available: %s", filename))
 		return
 	}

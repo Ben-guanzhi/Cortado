@@ -20,10 +20,27 @@ const Namespace = "remote."
 
 // Well-known method names (spec §4, §5).
 const (
-	MethodHandshake = Namespace + "handshake"
-	MethodShutdown  = Namespace + "shutdown"
-	MethodPing      = Namespace + "client.ping"
+	MethodHandshake  = Namespace + "handshake"
+	MethodShutdown   = Namespace + "shutdown"
+	MethodPing       = Namespace + "client.ping"
+	MethodFileRead   = Namespace + "file.read"
+	MethodFileWrite  = Namespace + "file.write"
+	MethodFileList   = Namespace + "file.list"
+	MethodFileStat   = Namespace + "file.stat"
+	MethodLSPRequest = Namespace + "lsp.request"
 )
+
+// Well-known server→client notifications (spec §3).
+const (
+	NotificationGitProgress    = Namespace + "git.progress"
+	NotificationLSPLog         = Namespace + "lsp.log"
+	NotificationLSPDiagnostics = Namespace + "lsp.diagnostics"
+	NotificationServerExit     = Namespace + "server.exit"
+)
+
+// MethodLSPActivate (v0.1 minor addition) triggers the server-side
+// language-server activation and reports its outcome (spec §5 lsp).
+const MethodLSPActivate = Namespace + "lsp.activate"
 
 // JSON-RPC 2.0 standard error codes (spec §6).
 const (

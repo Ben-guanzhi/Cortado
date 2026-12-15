@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"go.lsp.dev/protocol"
+
+	"gide/internal/event"
 )
 
 type ActivationState uint8
@@ -71,6 +73,9 @@ type JDTLSClient interface {
 	Definition(context.Context, protocol.DocumentURI, protocol.Position) ([]protocol.Location, error)
 	WorkspaceSymbols(context.Context, string) ([]protocol.SymbolInformation, error)
 	Diagnostics(protocol.DocumentURI) []protocol.Diagnostic
+	// Request performs one raw LSP JSON-RPC request on the underlying
+	// connection (transparent forwarding for the remote protocol).
+	Request(context.Context, string, json.RawMessage) (json.RawMessage, error)
 	Close(context.Context) error
 }
 
@@ -78,10 +83,20 @@ type jdtlsOptions struct {
 	javaRunner   JavaRunner
 	starter      ProcessStarter
 	onActivation func(ActivationState, error)
+	bus          *event.Bus
 }
 
 // JDTLSOption configures the injectable JDT-LS adapter dependencies.
 type JDTLSOption func(*jdtlsOptions)
+
+// WithEventBus forwards diagnostics and state events to the given bus. The
+// remote server uses it to relay language-server notifications to the
+// protocol (remote.lsp.diagnostics).
+func WithEventBus(bus *event.Bus) JDTLSOption {
+	return func(options *jdtlsOptions) {
+		options.bus = bus
+	}
+}
 
 func WithJavaRunner(runner JavaRunner) JDTLSOption {
 	return func(options *jdtlsOptions) {
@@ -318,6 +333,7 @@ func (c *jdtlsClient) activate(ctx, processCtx context.Context, generation uint6
 		WithProgressHandler(func(params protocol.ProgressParams) {
 			c.handleProgress(generation, params)
 		}),
+		WithBus(c.options.bus),
 	)
 	c.mu.Lock()
 	c.client = generic
@@ -633,6 +649,15 @@ func (c *jdtlsClient) DidOpen(ctx context.Context, document Document) error {
 		return err
 	}
 	return generic.DidOpen(ctx, document)
+}
+
+// Request transparently forwards one raw LSP request (remote.lsp.request).
+func (c *jdtlsClient) Request(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
+	generic, err := c.connectedClient()
+	if err != nil {
+		return nil, err
+	}
+	return generic.Request(ctx, method, params)
 }
 
 func (c *jdtlsClient) DidChangeContent(ctx context.Context, documentURI protocol.DocumentURI, version int32, changes []ContentChange) error {

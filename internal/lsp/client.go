@@ -116,6 +116,10 @@ type Client interface {
 	Definition(ctx context.Context, uri protocol.DocumentURI, position protocol.Position) ([]protocol.Location, error)
 	WorkspaceSymbols(ctx context.Context, query string) ([]protocol.SymbolInformation, error)
 	Diagnostics(uri protocol.DocumentURI) []protocol.Diagnostic
+	// Request performs one raw LSP JSON-RPC request and returns the raw
+	// response body. It backs the protocol's transparent forwarding
+	// (remote.lsp.request): the caller owns method and params encoding.
+	Request(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error)
 	State() ConnectionState
 	Shutdown(ctx context.Context) error
 	Close(ctx context.Context) error
@@ -629,6 +633,14 @@ func (c *client) Diagnostics(uri protocol.DocumentURI) []protocol.Diagnostic {
 	return c.cache.Get(uri)
 }
 
+func (c *client) Request(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
+	var raw json.RawMessage
+	if _, err := c.call(ctx, method, params, &raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
 func (c *client) State() ConnectionState {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -872,6 +884,18 @@ func (c *client) publishState(state ConnectionState, err error) {
 	if publishErr := c.bus.Publish(ctx, event.Event{Type: event.LSPStateChanged, Payload: change}); publishErr != nil {
 		c.logger.Error("publish LSP state", "error", publishErr)
 	}
+}
+
+// DecodeCompletion decodes a raw textDocument/completion response body,
+// accepting both the object and array shapes servers return.
+func DecodeCompletion(raw json.RawMessage) (protocol.CompletionList, error) {
+	return decodeCompletion(raw)
+}
+
+// DecodeDefinition decodes a raw textDocument/definition response body,
+// unwrapping location arrays and definition links.
+func DecodeDefinition(raw json.RawMessage) ([]protocol.Location, error) {
+	return decodeDefinition(raw)
 }
 
 func decodeCompletion(raw json.RawMessage) (protocol.CompletionList, error) {

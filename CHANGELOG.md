@@ -7,6 +7,12 @@
 ## [Unreleased]
 
 ### Added
+- 远端开发客户端侧（P3-2，ADR-0008）：`gide --remote PROJECT` 打开远端项目 =
+  本机 UI + `gide server <root>` 子进程；文件树（Search Everywhere）、LSP
+  （JDT-LS 惰性激活、跑在远端进程，本机零 Java）、Git 全链路经协议代理；
+  `internal/remote` 客户端 + 适配器（`git.Service` / `ui.LanguageServer` /
+  `editor.FileAccess` / `ui.FileSource`），`internal/remoteserver` server 侧
+  handler；build / run / 新项目在建面守卫提示；集成测试覆盖文件 / Git / 激活语义
 - 远端开发协议 v0.1（P3-1，`docs/spec/remote-protocol.md`）：stdio + newline-delimited
   JSON-RPC 2.0、`remote.` 命名空间、握手顺序（版本不匹配 1001）、方法白名单
   （file / git / lsp.request 透明转发，未列方法 -32601）、应用级错误码 1001–1004、

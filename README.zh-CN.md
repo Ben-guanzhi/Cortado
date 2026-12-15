@@ -23,6 +23,14 @@ Cortado 坚持单二进制承诺：一个可执行文件、一个终端、首帧
 | 配置 | 主题、按动作的快捷键覆盖、最近项目，JSON 持久化 |
 | 可扩展 | LSP 服务器为外部进程；编辑器纯逻辑收敛在 `internal/editor-core`，UI 收敛在 `ui.App` 之后，为未来的第二渲染绑定留口 |
 
+## 远端开发
+
+`gide --remote PROJECT` 打开远端项目：本机 UI + `gide server PROJECT` 子进程，
+文件树 / Git / 语言服务器（JDT-LS 跑在远端，本机零 Java）全部经协议 v0.1 代理
+（[docs/spec/remote-protocol.md](docs/spec/remote-protocol.md)，ADR-0008）。
+v0.1 中 build / run / 新项目仅在本地模式可用（远端模式给提示）；watch、
+push/pull 等按 minor 版本后续演进。`gide server <root>` 也可独立运行调试协议。
+
 ## 环境要求
 
 - **运行时**：支持 256 色的终端模拟器（tmux/screen 友好）。

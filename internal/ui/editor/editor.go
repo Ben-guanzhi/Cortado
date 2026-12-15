@@ -47,12 +47,55 @@ type Updater func(func()) error
 
 type Option func(*Component)
 
+// FileAccess abstracts editor file I/O. The local implementation hits the
+// disk; the remote implementation proxies through remote.file.*
+// (internal/remote.NewFileAccess) so one editor serves both modes.
+type FileAccess interface {
+	Read(ctx context.Context, path string) ([]byte, error)
+	Write(ctx context.Context, path string, content []byte) error
+	Stat(ctx context.Context, path string) (FileInfo, error)
+}
+
+// FileInfo is the subset of os.FileInfo the editor needs.
+type FileInfo struct {
+	Exists bool
+	IsDir  bool
+	Size   int64
+}
+
+// LocalFileAccess is the default FileAccess (direct disk access).
+type LocalFileAccess struct{}
+
+// Read returns file contents for local mode.
+func (LocalFileAccess) Read(ctx context.Context, path string) ([]byte, error) {
+	return os.ReadFile(path)
+}
+
+// Write persists file contents for local mode.
+func (LocalFileAccess) Write(ctx context.Context, path string, content []byte) error {
+	return os.WriteFile(path, content, 0o644)
+}
+
+// Stat reports file metadata for local mode.
+func (LocalFileAccess) Stat(ctx context.Context, path string) (FileInfo, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return FileInfo{Exists: false}, nil
+	}
+	return FileInfo{Exists: true, IsDir: info.IsDir(), Size: info.Size()}, nil
+}
+
 func WithBus(bus *event.Bus) Option {
 	return func(component *Component) { component.bus = bus }
 }
 
 func WithUpdater(updater Updater) Option {
 	return func(component *Component) { component.updater = updater }
+}
+
+// WithFileAccess overrides editor file I/O (remote mode injects a proxy).
+func WithFileAccess(access FileAccess) Option {
+	return func(component *Component) { component.files = access }
 }
 
 var (
@@ -67,6 +110,7 @@ type Component struct {
 	mu               sync.RWMutex
 	bus              *event.Bus
 	updater          Updater
+	files            FileAccess
 	path             string
 	savedText        string
 	dirty            bool
@@ -88,7 +132,10 @@ type Component struct {
 }
 
 func New(options ...Option) *Component {
-	component := &Component{updater: func(update func()) error { update(); return nil }}
+	component := &Component{
+		files:   LocalFileAccess{},
+		updater: func(update func()) error { update(); return nil },
+	}
 	for _, option := range options {
 		option(component)
 	}
@@ -109,7 +156,8 @@ func (c *Component) Open(ctx context.Context, path string) error {
 	if dirty {
 		return ErrUnsavedChanges
 	}
-	content, err := os.ReadFile(path)
+	files := c.files
+	content, err := files.Read(ctx, path)
 	if err != nil {
 		return err
 	}
@@ -153,8 +201,9 @@ func (c *Component) Save(ctx context.Context) error {
 	if path == "" {
 		return ErrNoFile
 	}
+	files := c.files
 	text := c.view.area.GetText()
-	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+	if err := files.Write(ctx, path, []byte(text)); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
