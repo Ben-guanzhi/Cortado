@@ -67,7 +67,9 @@ make release        # 六个目标 + SHA256SUMS（打包需要 runtime.zip）
 协议 v0.1 + 客户端全链路 + 连接信息与断线重连（[ADR-0008](docs/DECISIONS/0008-remote-development-p3.md)）；
 watch / push/pull 按信号触发 minor 演进（P4 之后）。
 线协议 v0.1（docs/spec/remote-protocol.md）与 conformance 套件已落地，
-客户端/服务端集成（P3-2）随后；自更新已规划、未排期（P4）。
+客户端/服务端集成（P3-2）与连接信息/断线重连（P3-3）已交付；MCP 工具注册（P4-3，
+`.gide/mcp.json` 只注册）与签名自更新（P4-1，`gide update`）已交付；
+进程外扩展运行时（P4-2）继续暂缓。
 
 ## 文档
 

@@ -76,8 +76,9 @@ short: performance budgets and AI-collaboration discipline first (P0), then
 on-demand LSP mounting and editor-core decoupling (P1), then search-everywhere
 and richer Git UX (P2). Remote development (P3) is in progress: the wire
 protocol v0.1 (docs/spec/remote-protocol.md) with its conformance suite has
-landed; client/server integration (P3-2) follows. In-app updates are planned
-but not scheduled (P4).
+landed, plus connection info and reconnect (P3-3). MCP tool registry (P4-3:
+`.gide/mcp.json`, register-only) and signed self-update (P4-1: `gide update`)
+are delivered; the out-of-process extension runtime (P4-2) stays deferred.
 
 ## Documentation
 

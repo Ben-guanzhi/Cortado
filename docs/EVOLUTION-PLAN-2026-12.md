@@ -111,6 +111,11 @@
 | P4-2 | **进程外扩展**：注册表 + 插件协议版本号 + conformance（本仓内微型 plugin-runtime） | P3 落地后出现真实扩展需求；在此之前不做（避免重蹈 workspace 规则 7 的进程外复杂度） |
 | P4-3 | MCP 配置约定（`.gide/mcp.json`）：只读注册外部 MCP 工具供 AI 助手用，**不引入任何跨仓依赖** | AI 功能需求出现 |
 
+**P4 执行记录（2026-12-08）**：人类确认只做 P4-3 + P4-1，P4-2 暂缓（进程外
+扩展暂不排期）。两项均已交付：P4-3 = `internal/mcpconfig` + `gide mcp list|validate`
+（ADR-0009，spec `docs/spec/mcp-config.md`）；P4-1 = `internal/update` + `gide update`
+（ADR-0010）。
+
 **不做清单（延续原始硬约束，除非人类另行修订）**：
 - ❌ 索引数据库（结构索引由 LSP 承担）
 - ❌ 调试器（DAP 留作 P3 远端协议的可选能力，不排期）

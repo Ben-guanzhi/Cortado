@@ -26,6 +26,14 @@
   UI 提示「remote server disconnected」；`Ctrl+Shift+R`（`ReconnectRemote`，本地模式
   no-op）重连；`ui.RemoteSession` 接口注入（无 import 环）
 - CLI 增强（P2-5）：`gide --wait FILE` 单文件编辑器（可作 Git 编辑器）；`gide -` 读 stdin
+- MCP 工具注册约定（P4-3，ADR-0009）：`.gide/mcp.json`（用户级 `~/.gide/mcp.json`
+  覆盖合并、Claude Desktop 兼容条目形状、stdio 白名单校验、含 `url` 报错
+  `ErrHTTPUnsupported`）；只注册不执行（Cortado 零 MCP 依赖）；`gide mcp list|validate`
+  只读视图（env 值不打印）
+- 签名自更新（P4-1，ADR-0010）：`gide update [--check]` —— Ed25519 签名清单
+  （manifest.json + manifest.sig）验证 + SHA-256 哈希 + 同目录临时文件下载 + 原子替换
+  （Windows 先移至 `.old`，失败回滚）；未配置公钥时 fail-closed 报错；
+  `GIDE_UPDATE_PUBKEY` / `GIDE_UPDATE_URL` 运行期覆盖
 - 首启设置页（P2-4）：`modal.Setup`（主题/语言/模块开关），首启自动弹出并落盘
   `firstRunComplete`；模块开关生效（Git/JDT-LS/终端可关，关闭则不启动对应子系统）
 - 运行配置文件（P2-3）：`.gide/run.json` 项目内团队共享，`internal/runconfig` 读写；

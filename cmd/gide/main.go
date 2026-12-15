@@ -39,8 +39,15 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	if len(args) > 0 && args[0] == "server" {
-		return runServer(ctx, args[1:], stdout, stderr)
+	if len(args) > 0 {
+		switch args[0] {
+		case "server":
+			return runServer(ctx, args[1:], stdout, stderr)
+		case "mcp":
+			return runMCP(ctx, args[1:], stdout, stderr)
+		case "update":
+			return runUpdate(ctx, args[1:], stdout, stderr)
+		}
 	}
 	return runWithUI(ctx, args, stdout, stderr, ui.New)
 }
