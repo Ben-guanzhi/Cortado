@@ -232,7 +232,7 @@ func parseArgs(args []string, stderr io.Writer) (options, error) {
 		return options{}, err
 	}
 	if flags.NArg() > 1 {
-		return options{}, errors.New("usage: gide [project path] | gide --wait FILE | gide --remote PROJECT")
+		return options{}, errors.New("usage: gide [project path] | gide --wait FILE | gide --remote PROJECT | gide server ROOT | gide mcp list|validate [project] | gide update [--check]")
 	}
 	projectPath := "."
 	if flags.NArg() == 1 {
