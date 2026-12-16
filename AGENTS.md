@@ -39,9 +39,8 @@
 ## 工作流
 
 - 功能开发从最新 `main` 切分支；PR 先 Draft、本地验证通过后 ready（Lithe 的 CI 用量纪律）。
-- 每个 PR 以 `.github/pull_request_template.md` 为骨架（若尚未创建，见
-  `docs/CONTRIBUTING.md` 的模板），描述包含：功能点清单（细小改动也要列）、
-  验证命令与输出、按改动类型的证据（见 PR 证据表）。
+- 每个 PR 以 `.github/pull_request_template.md` 为骨架，描述包含：功能点清单（细小改动
+  也要列）、验证命令与输出、按改动类型的证据（模板内嵌 PR 证据表）。
 - Skill 入口：
   - `.agents/skills/pr/SKILL.md` —— 提 PR 前的检查与证据；
   - `.agents/skills/verify/SKILL.md` —— 跑应用做交互验证；
