@@ -10,7 +10,12 @@
 
 ## 环境
 
-- Go 1.26+（以 `go.mod` 与 CI 的 `go-version-file` 为准）；
+- Go 1.26+（以 `go.mod` 的 `go`/`toolchain` 指令为准，CI 用 `go-version-file`）；
+  **不要固定 `GOTOOLCHAIN`**——固定到旧版本会让本地 `make check` 直接失败，
+  而 CI 仍然绿（债务 D1）。`make check` 的第一步 `scripts/check-toolchain.sh`
+  会先用一条明确错误拦住这种情形；
+- `proxy.golang.org` 不可达的环境用 `GOPROXY=https://goproxy.cn,direct`（仅环境影响，
+  不写进仓库配置）；若 `GOCACHE` 未定义，先 `export GOCACHE=<本地目录>`；
 - 构建/冒烟：`make check`、`make smoke`（CGO 必须开启，tree-sitter parser 静态编入二进制）；
 - 真实的 Java/LSP 冒烟：`make smoke-lsp`，需要 `GIDE_TEST_JAVA`（JDK 21+）与
   `GIDE_TEST_RUNTIME_ARCHIVE`（随包 runtime.zip 的路径）；

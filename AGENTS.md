@@ -5,15 +5,19 @@
 
 ## 项目宪法（硬性）
 
-1. **定位不可漂移**：轻量 Spring Boot IDE，TUI（tview/tcell）单二进制。不做 Web 端、
-   不做 GUI 窗口、不做索引数据库、不做调试器、不做跨仓依赖——除非人类显式修订
+1. **定位不可漂移**：轻量 Spring Boot IDE，形态为「无头核心 + TUI/GUI 两个薄适配器」
+   （ADR-0012，2026-12-16 人类修订）。TUI（tview/tcell）仍是**默认**单二进制产物，
+   `make build` 不得引入 GUI 依赖；GUI 走独立入口与 build tag。
+   不做 Web 端、不做索引数据库、不做调试器、不做跨仓依赖——除非人类显式修订
    `docs/DECISIONS/` 里的相应决策（参照演进计划「明确不做」清单）。
 2. **分层纪律**：`internal/ui/**` 只做渲染映射。高亮引擎等纯逻辑住在
-   `internal/editor-core`（零视图依赖，仅用 theme 的 Token 词汇表）；
-   `internal/ui/editor` 是组件协调层，与 tview 的耦合只允许出现在
-   `internal/ui/editor/view.go`（视图句柄经 `view.go` 的 `Primitive`
-   别名暴露），纯逻辑不得 import tview/tcell。边界由
-   `scripts/lint-boundary.sh` 强制（`make check` 与 CI 都跑），
+   `internal/editor-core`（零视图依赖，词汇表用 `internal/syntax`）；
+   Token 词汇表与内置调色板（纯 RGB）属于 `internal/syntax`，渲染层各自映射
+   （TUI 在 `internal/ui/theme` 映射为 tcell 颜色）。`internal/ui/editor` 是组件
+   协调层，与 tview 的耦合只允许出现在 `internal/ui/editor/view.go`（视图句柄经
+   `view.go` 的 `Primitive` 别名暴露），纯逻辑不得 import tview/tcell。
+   `editor-core` / `syntax` / `config` 均不得 import `internal/ui/**`；边界由
+   `scripts/lint-boundary.sh` 四条规则强制（`make check` 与 CI 都跑），
    **新代码必须自查**，PR 自查表见 `.agents/skills/pr/SKILL.md`。
 3. **LSP 是外部进程**：不内嵌 LSP 实现，不引入 LSP 协议库之外的私有协议；
    桥接只在 `internal/lsp/`。

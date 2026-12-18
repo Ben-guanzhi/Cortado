@@ -9,7 +9,9 @@
 
 ## 构建
 
-固定使用 Go 1.22.12。tree-sitter 依赖 CGO，不能设置 `CGO_ENABLED=0`。
+工具链以 `go.mod` 的 `go`/`toolchain` 指令为准（当前 `go 1.26.0` / `toolchain go1.27.4`）；
+不要在命令里固定 `GOTOOLCHAIN`（固定旧版本会让本地 `make check` 直接失败，而 CI 因读取
+go.mod 仍为绿）。tree-sitter 依赖 CGO，不能设置 `CGO_ENABLED=0`。
 
 | GOOS | GOARCH | 原生构建命令 | 非原生构建额外变量 |
 | --- | --- | --- | --- |
@@ -157,7 +159,7 @@ Windows amd64 本机补充验证（2026-11-27）：
 GIDE_TEST_JAVA=/path/to/java \
 GIDE_TEST_RUNTIME_ARCHIVE=/path/to/runtime.zip \
 GIDE_TEST_SPRING_VSIX=/path/to/VMware.vscode-spring-boot-1.58.0.vsix \
-GOWORK=off GOTOOLCHAIN=go1.22.12 \
+GOWORK=off \
 go test -count=1 -timeout 180s -run 'Test(Official|RealJDTLS)' -v ./internal/lsp
 ```
 
@@ -166,16 +168,16 @@ go test -count=1 -timeout 180s -run 'Test(Official|RealJDTLS)' -v ./internal/lsp
 ```sh
 GIDE_TEST_MAVEN=/path/to/mvn \
 GIDE_TEST_MAVEN_REPO=/path/to/writable/repository \
-GOWORK=off GOTOOLCHAIN=go1.22.12 \
+GOWORK=off \
 go test -count=1 -timeout 420s -run '^TestMavenCompileIntegration$' -v ./internal/build
 
 GIDE_TEST_GRADLE=/path/to/gradle \
-GOWORK=off GOTOOLCHAIN=go1.22.12 \
+GOWORK=off \
 go test -count=1 -timeout 420s -run '^TestGradleCompileIntegration$' -v ./internal/build
 
 GIDE_TEST_SPRING_MAVEN=/path/to/mvn \
 GIDE_TEST_MAVEN_REPO=/path/to/writable/repository \
-GOWORK=off GOTOOLCHAIN=go1.22.12 \
+GOWORK=off \
 go test -count=1 -timeout 420s -run '^TestSpringBootMavenRunIntegration$' -v ./internal/spring
 ```
 

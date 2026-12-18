@@ -12,7 +12,11 @@ HOST_OS := $(shell $(GO) env GOHOSTOS)
 HOST_ARCH := $(shell $(GO) env GOHOSTARCH)
 export VERSION BUILD_TIME
 
-.PHONY: all build release package check smoke smoke-terminal smoke-lsp bench clean
+# 工具链单一真源是 go.mod 的 go/toolchain 指令（D1）。不要在本文件或命令行里固定
+# GOTOOLCHAIN：固定到低于 `go` 指令的版本，会让每个包报 "requires go >= ..."，
+# 而 CI 因为直接用 setup-go + go.mod 一直是绿的，本地却悄悄坏掉。
+
+.PHONY: all build release package check check-gui toolchain smoke smoke-terminal smoke-lsp bench clean
 
 all: build
 
@@ -42,7 +46,7 @@ $(BUILD_TARGETS): build-%:
 	if [ "$$goos" = windows ]; then output="$$output.exe"; fi; \
 	mkdir -p "$(DIST_DIR)/$$target"; \
 	printf 'building %s\n' "$$platform"; \
-	CGO_ENABLED=1 GOWORK=off GOTOOLCHAIN=go1.22.12 GOOS="$$goos" GOARCH="$$goarch" CC="$$cc" \
+	CGO_ENABLED=1 GOWORK=off GOOS="$$goos" GOARCH="$$goarch" CC="$$cc" \
 		$(GO) build -trimpath -ldflags="$(LDFLAGS)" -o "$$output" ./cmd/gide; \
 	size=$$(wc -c < "$$output"); \
 	if [ "$$size" -ge 52428800 ]; then \
@@ -86,7 +90,7 @@ smoke: build-$(HOST_OS)/$(HOST_ARCH)
 	if [ "$(HOST_OS)" = windows ]; then binary="$$binary.exe"; fi; \
 	printf 'native smoke: %s/%s\n' "$(HOST_OS)" "$(HOST_ARCH)"; \
 	"$$binary" -version; \
-	GOWORK=off GOTOOLCHAIN=go1.22.12 $(GO) test -count=1 -timeout 180s -run '$(SMOKE_TESTS)' -v ./internal/ui ./internal/ui/editor ./internal/ui/modal; \
+	GOWORK=off $(GO) test -count=1 -timeout 180s -run '$(SMOKE_TESTS)' -v ./internal/ui ./internal/ui/editor ./internal/ui/modal; \
 	size=$$(wc -c < "$$binary"); \
 	printf 'platform=%s/%s\nversion=%s\nbinary_bytes=%s\ntests=%s\n' \
 		"$(HOST_OS)" "$(HOST_ARCH)" "$$("$$binary" -version)" "$$size" '$(SMOKE_TESTS)' \
@@ -112,13 +116,23 @@ smoke-lsp:
 		printf 'set GIDE_TEST_JAVA (JDK 21+) and GIDE_TEST_RUNTIME_ARCHIVE to run the real JDT-LS smoke test\n' >&2; \
 		exit 2; \
 	fi; \
-	GOWORK=off GOTOOLCHAIN=go1.22.12 $(GO) test -count=1 -timeout 210s -run '^TestRealJDTLSActivationAndNavigation$$' -v ./internal/lsp
+	GOWORK=off $(GO) test -count=1 -timeout 210s -run '^TestRealJDTLSActivationAndNavigation$$' -v ./internal/lsp
 
-check:
+check: toolchain
 	./scripts/lint-boundary.sh
-	GOWORK=off GOTOOLCHAIN=go1.22.12 $(GO) test -count=1 -timeout 300s ./...
-	GOWORK=off GOTOOLCHAIN=go1.22.12 $(GO) vet ./...
-	GOWORK=off GOTOOLCHAIN=go1.22.12 $(GO) build ./...
+	GOWORK=off $(GO) test -count=1 -timeout 300s ./...
+	GOWORK=off $(GO) vet ./...
+	GOWORK=off $(GO) build ./...
+
+# check-gui is deliberately NOT a dependency of check: the GUI needs CGO and GL
+# headers, and make check must stay runnable on a machine without them (that is
+# why gui/ is a nested module at all). Run it where the toolchain exists.
+check-gui: toolchain
+	./scripts/lint-boundary.sh
+	cd gui && GOWORK=off $(GO) vet ./... && GOWORK=off $(GO) test -count=1 -timeout 300s ./... && GOWORK=off $(GO) build -o ../$(DIST_DIR)/gide-gui .
+
+toolchain:
+	@./scripts/check-toolchain.sh
 
 bench:
 	@./scripts/perf/bench.sh

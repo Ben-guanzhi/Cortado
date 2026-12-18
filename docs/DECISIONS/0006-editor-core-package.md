@@ -1,7 +1,7 @@
 # ADR-0006：editor-core 纯逻辑包与视图边界 lint
 
 日期：2026-12-08
-状态：已采纳（P1-2，EVOLUTION-PLAN-2026-12）
+状态：已采纳（P1-2，EVOLUTION-PLAN-2026-12）；2026-12-16 部分修订：Token 词汇表已上移至 `internal/syntax`，见 ADR-0012 / ADR-0013
 
 ## 背景
 
