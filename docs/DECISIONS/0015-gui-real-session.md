@@ -144,7 +144,7 @@ GUI 每帧调 `Source.Frame() viewmodel.Frame`，事件只用于 `op.InvalidateC
 |---|---|---|---|
 | G0 | `gui/source.go` 引入 `Source` 接口，`demoSource` 实现 | 无 | 已落地 |
 | G1a | viewmodel V1–V6 + 夹具；event payload 表；lint 规则 9/10；`Source` 收成单个 `Frame()` | G0 | 已落地 |
-| G1b | P1 `ThemeChanged` + P3 `ProjectOpened` 中立化（含 TUI 侧转换） | G1a + **2.3 收尾** | 待做 |
+| G1b | P1 `ThemeChanged` + P3 `ProjectOpened` 中立化（含 TUI 侧转换） | G1a + **2.3 收尾** | **已落地**（2026-12-18，见下） |
 | G2 | `core/session` 补 `Host` 骨架（`Start/Close/State`），先只接管项目文件集 | G1a + 2.3 收尾 | **已落地**（2026-12-18，见下） |
 | G3 | `Host.Window/OpenDocument/SaveDocument` 从 `ui/editor` 下沉；P2 诊断投影 | G2 | 待做 |
 | G4 | GUI 接 `sessionSource`，删除 `demoSource` 生产路径 | G3 | 待做 |
@@ -152,6 +152,34 @@ GUI 每帧调 `Source.Frame() viewmodel.Frame`，事件只用于 `op.InvalidateC
 
 **纪律**：G2 之前不改 `internal/ui` 一行；G3 的 TUI 改动必须是「别名 + 转发」，
 不允许顺带重构（ADR-0014 的回滚承诺依赖这一点）。
+
+### G1b 执行记录（2026-12-18）
+
+两个事件换成中立 payload，**只改发布点、订阅点与一张契约表**：
+
+| 事件 | 旧 payload | 新 payload | 改动点 |
+|---|---|---|---|
+| `ThemeChanged` | `theme.Theme`（`map[Token]tcell.Color`） | `viewmodel.Theme{Name, Overrides}` | 发布：`ui/settings.go` 的 `cycleTheme` / `applySetup`（统一经 `themeSelection`）；订阅：`consumeThemeEvents` 用 `theme.Resolve(selection.Selected(), selection.Overrides)` 反推回 tcell 调色板 |
+| `ProjectOpened` | `string` 路径 | `viewmodel.Project{Name, Root}` | 发布：`ui/settings.go` 的 `openProject`（经 `projectRef`）、`ui/initializer.go` 的 `openGeneratedProject`；消费：`cmd/gide/main.go` 的 `runProjectSession` 断言 `Root` 后 `resolveProjectPath` |
+
+三个刻意的取舍，改动时别当成遗漏：
+
+1. **`Overrides` 必须随 payload 走**。TUI 发布的是**已解析**的调色板，但契约类型只有
+   名称；不带 `Overrides` 的订阅方会丢掉 `config.ThemeColors` 的用户覆盖，颜色静默
+   变回内置值。`ui/settings_test.go` 把这条钉死（`keyword=#123456` 必须出现在 payload 里）。
+2. **`cycleTheme` 要在 store 更新前抓 overrides**。`JSONStore.Update` 把整份配置换成
+   磁盘上的版本回调，若在回调之后读 `a.settingsOptions.config.ThemeColors`，payload 描述的
+   可能不是刚刚解析并应用的那套颜色。测试曾因此报 `Overrides: map[string]string(nil)`。
+3. **TUI 订阅侧反解失败只提示、不崩**。`theme.Resolve` 报错（手工发布的坏 payload）
+   经 `setNotice` 显示，与「坏主题名保持上一套调色板」的既有行为一致。
+
+**验证（全部实跑）**：`./scripts/lint-boundary.sh` ok；`go vet ./...` / `go build ./...`
+clean；`go test -count=1 ./internal/ui ./internal/event ./cmd/gide` 全绿（含新增的
+payload 类型断言）；全仓 `go test -count=1 -p 2 ./...` 见提交说明。
+
+**G1b 回滚**：把 `event/contract_test.go` 表里两项期望值改回旧类型，`settings.go` /
+`initializer.go` / `cmd/gide/main.go` 的 payload 与断言恢复 `theme.Theme` / `string`
+即可；`themeSelection` 与 `projectRef` 两个小函数随之一并删除。
 
 ### G2 执行记录（2026-12-18）
 
@@ -224,9 +252,9 @@ cd gui && GOWORK=off go vet ./... && GOWORK=off go test -count=1 ./... && GOWORK
   规则 10（会话门面必须叫 `Host`）。三条都做过正负验证。
 - **`make check-gui`** 单独存在且**不入 `check` 依赖**：GUI 需要 CGO 与 GL 头，
   无工具链的机器仍须能跑 `make check`（这正是 `gui/` 是嵌套模块的原因）。
-- **仍然阻塞**：G1b 与 G2 都等 ADR-0014 §阶段 2.3 收尾。2.3 的剩余面是
-  `ui/language_server.go` 的激活/轮询骨架与 `ui/app.go` 的诊断状态机。
-  **这是下一步的唯一关键路径**，不是 GUI 侧的活儿。
+- **阻塞已解除**：ADR-0014 §阶段 2.3 收尾完成后，G1b 与 G2 都已落地（2026-12-18）。
+  下一步是 **G3**（`Host.Window/OpenDocument/SaveDocument` 从 `ui/editor` 下沉 +
+  P2 诊断投影），它是 G4（GUI 接真会话）的唯一前置。
 - **已知代价**：状态字段两处并存（`viewmodel.Status` 与 `ui/statusbar.Status`）在
   G5 之前是事实上的双轨；`Frame.Git` 与 `Status` 的 git 字段是**有意重复**
   （树打标记要文件列表，状态栏要计数，分两次读会让两者在一帧内不一致）。

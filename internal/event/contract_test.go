@@ -50,7 +50,7 @@ func TestEventPayloadTypes(t *testing.T) {
 		expect string // import path + type name as published
 	}
 	table := []entry{
-		{ProjectOpened, "ProjectOpened", "string"},
+		{ProjectOpened, "ProjectOpened", "viewmodel.Project"},
 		{FileSaved, "FileSaved", "string"},
 		{GitStatusChanged, "GitStatusChanged", "git.RepositoryStatus | internal/ui.statusError"},
 		{GitOperationProgress, "GitOperationProgress", "git.OperationProgress"},
@@ -60,7 +60,7 @@ func TestEventPayloadTypes(t *testing.T) {
 		{LSPStateChanged, "LSPStateChanged", "lsp.StateChange"},
 		{RunStateChanged, "RunStateChanged", "spring.RunState"},
 		{RunOutput, "RunOutput", "string"},
-		{ThemeChanged, "ThemeChanged", "internal/ui/theme.Theme"},
+		{ThemeChanged, "ThemeChanged", "viewmodel.Theme"},
 		{ActionRequested, "ActionRequested", "keymap.Action"},
 	}
 	if len(table) != len(EventTypes()) {
@@ -86,13 +86,14 @@ func TestEventPayloadTypes(t *testing.T) {
 	}
 }
 
-// TestNeutralPayloadsAreRecordedSeparately marks the three payloads the GUI
-// session proposal neutralises (P1 ThemeChanged, P3 ProjectOpened, P2
-// DiagnosticsUpdated) so the transition is visible in one place.
+// TestNeutralPayloadsAreRecordedSeparately marks the payloads the GUI session
+// proposal neutralises (P1 ThemeChanged, P3 ProjectOpened: landed in G1b; P2
+// DiagnosticsUpdated: additive projection in G3) so the transition is visible in
+// one place.
 func TestNeutralPayloadsAreRecordedSeparately(t *testing.T) {
 	neutral := map[string]string{
-		"ThemeChanged":       "viewmodel.Theme (P1, G1b)",
-		"ProjectOpened":      "viewmodel.Project (P3, G1b)",
+		"ThemeChanged":       "viewmodel.Theme (P1, G1b landed)",
+		"ProjectOpened":      "viewmodel.Project (P3, G1b landed)",
 		"DiagnosticsUpdated": "lsp.DiagnosticsUpdate + []viewmodel.Diagnostic projection (P2, G3)",
 	}
 	for event, plan := range neutral {

@@ -36,6 +36,14 @@
   no-op）重连，成功后主动刷新 git 状态并清除断线提示（`refreshRemoteState`）；
   `ui.RemoteSession` 接口注入（无 import 环）
 
+### Changed
+- 事件契约中立化（ADR-0015 G1b，无用户可见行为变化）：`ThemeChanged` payload
+  由 `theme.Theme`（含 tcell 颜色）改为 `viewmodel.Theme`（名称 + 覆盖），TUI 订阅侧
+  经 `theme.Resolve` 反解回终端调色板；`ProjectOpened` payload 由 `string` 改为
+  `viewmodel.Project{Name, Root}`，CLI 以 `Root` 重开项目。发布点/订阅点全部迁移，
+  `internal/event/contract_test.go` 的 payload 表同步改期望值；两条均为 GUI 适配器
+  读契约的前置，TUI 行为不变
+
 ### Security
 - 远端 server 加固（安全复审）：`git.worktree.add` 的 checkout 路径校验
   （非空、相对路径按项目根解析、不得等于项目根本身——否则覆盖 server 自身

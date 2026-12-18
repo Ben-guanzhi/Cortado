@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"gide/internal/event"
 	"gide/internal/spring"
 	"gide/internal/ui/modal"
+	"gide/internal/viewmodel"
 )
 
 type initializerOptions struct {
@@ -132,7 +134,7 @@ func (a *IDE) confirmGeneratedProjectGit(projectPath string) {
 }
 
 func (a *IDE) openGeneratedProject(projectPath string) {
-	if err := a.router.bus.Publish(a.inputCtx, event.Event{Type: event.ProjectOpened, Payload: projectPath}); err != nil {
+	if err := a.router.bus.Publish(a.inputCtx, event.Event{Type: event.ProjectOpened, Payload: viewmodel.Project{Name: filepath.Base(projectPath), Root: projectPath}}); err != nil {
 		a.setNotice(fmt.Errorf("open generated project: %w", err))
 		return
 	}

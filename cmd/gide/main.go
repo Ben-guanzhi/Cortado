@@ -20,6 +20,7 @@ import (
 	"gide/internal/pluginruntime"
 	"gide/internal/spring"
 	"gide/internal/ui"
+	"gide/internal/viewmodel"
 )
 
 var version = "dev"
@@ -230,11 +231,11 @@ func runProjectSession(ctx context.Context, projectPath string, settingsStore co
 	runErr = userInterface.Run(ctx)
 	select {
 	case notification := <-projectEvents.Events:
-		path, ok := notification.Payload.(string)
-		if !ok || path == "" {
+		project, ok := notification.Payload.(viewmodel.Project)
+		if !ok || project.Root == "" {
 			return "", errors.Join(runErr, errors.New("project open event has no path"))
 		}
-		nextProject, err = resolveProjectPath(path)
+		nextProject, err = resolveProjectPath(project.Root)
 		if err != nil {
 			return "", errors.Join(runErr, err)
 		}

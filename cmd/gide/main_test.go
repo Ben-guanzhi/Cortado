@@ -15,6 +15,7 @@ import (
 	"gide/internal/event"
 	"gide/internal/spring"
 	"gide/internal/ui"
+	"gide/internal/viewmodel"
 )
 
 func testConfigArgs(t testing.TB, args []string) []string {
@@ -270,7 +271,7 @@ func TestRunReopensGeneratedProjectWithFreshServices(t *testing.T) {
 		return &fakeUI{
 			run: func(context.Context) error {
 				if call == 1 {
-					return bus.Publish(context.Background(), event.Event{Type: event.ProjectOpened, Payload: secondPath})
+					return bus.Publish(context.Background(), event.Event{Type: event.ProjectOpened, Payload: viewmodel.Project{Name: "second", Root: secondPath}})
 				}
 				return nil
 			},

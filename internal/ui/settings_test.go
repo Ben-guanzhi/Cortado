@@ -14,6 +14,7 @@ import (
 	"gide/internal/config"
 	"gide/internal/event"
 	"gide/internal/ui/theme"
+	"gide/internal/viewmodel"
 )
 
 func TestIDEThemeCycleRepaintsAndPersists(t *testing.T) {
@@ -24,6 +25,11 @@ func TestIDEThemeCycleRepaintsAndPersists(t *testing.T) {
 	settings.FirstRunComplete = true
 	settings.Theme = "Light"
 	settings.ThemeColors = map[string]string{"keyword": "#123456"}
+	themeEvents, err := bus.Subscribe(context.Background(), event.ThemeChanged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer themeEvents.Unsubscribe()
 	application, screen := simulationIDEApplication(t)
 	ide := newIDE("spring-app", bus, application, WithSettings(store, settings, t.TempDir(), nil))
 	application.SetRoot(ide.pages, true).SetFocus(ide.fileTree).SetInputCapture(ide.routeInput)
@@ -43,6 +49,21 @@ func TestIDEThemeCycleRepaintsAndPersists(t *testing.T) {
 	waitForState(t, ide, func() bool { return ide.colors.Name == "IDEA" })
 	if editor.GetBackgroundColor() != ide.colors.Colors[theme.Background] {
 		t.Fatal("editor theme was not repainted")
+	}
+	// The published palette is the neutral contract type and still carries the
+	// user's overrides (ADR-0015 §1, P1): a subscriber must be able to resolve
+	// the exact same colours without seeing a tcell value.
+	select {
+	case notification := <-themeEvents.Events:
+		selection, ok := notification.Payload.(viewmodel.Theme)
+		if !ok {
+			t.Fatalf("theme payload has type %T, want viewmodel.Theme", notification.Payload)
+		}
+		if selection.Selected() != "IDEA" || selection.Overrides["keyword"] != "#123456" {
+			t.Fatalf("theme payload = %#v", selection)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("ThemeChanged event was not published")
 	}
 	tree := ide.fileTree.(*tview.TreeView)
 	if tree.GetBackgroundColor() != ide.colors.Colors[theme.Background] {
