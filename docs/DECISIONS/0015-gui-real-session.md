@@ -147,7 +147,7 @@ GUI 每帧调 `Source.Frame() viewmodel.Frame`，事件只用于 `op.InvalidateC
 | G1b | P1 `ThemeChanged` + P3 `ProjectOpened` 中立化（含 TUI 侧转换） | G1a + **2.3 收尾** | **已落地**（2026-12-18，见下） |
 | G2 | `core/session` 补 `Host` 骨架（`Start/Close/State`），先只接管项目文件集 | G1a + 2.3 收尾 | **已落地**（2026-12-18，见下） |
 | G3 | `Host.Window/OpenDocument/SaveDocument` 从 `ui/editor` 下沉；P2 诊断投影 | G2 | **已落地**（2026-12-18，见下） |
-| G4 | GUI 接 `sessionSource`，删除 `demoSource` 生产路径 | G3 | 待做 |
+| G4 | GUI 接 `sessionSource`，删除 `demoSource` 生产路径 | G3 | **已落地**（2026-12-18，见下） |
 | G5 | 双适配器一致性 golden + 关闭顺序 race 测试 | G4 | 待做 |
 
 **纪律**：G2 之前不改 `internal/ui` 一行；G3 的 TUI 改动必须是「别名 + 转发」，
@@ -265,6 +265,46 @@ cd gui && GOWORK=off go vet ./... && GOWORK=off go test -count=1 ./... && GOWORK
 `path`/`savedText`/`dirty` 三字段与 3 个错误值，`ui/app.go` 去掉 `host` 字段与注入
 （`newEditor` 恢复 `WithFileAccess`）。回滚后行为与 G2 一致：组件自己读写磁盘。
 
+### G4 执行记录（2026-12-18）
+
+GUI 从演示数据切到真实会话，生产路径不再引用 `demoSource`：
+
+| 文件 | 内容 |
+|---|---|
+| `gui/session.go`（新） | `sessionSource`：`Host` → `viewmodel.Frame` 的唯一投影。`Frame` 组装 `Project`/`Document`/`Status`/`Tree`/`Theme`/`Layout`/`Viewport`；`Open` 把树里的相对 slash 路径按根解析后交 `Host.OpenDocument`，成功后视口回顶并保留测量到的 `Rows`；`SetViewport/SetTheme/SetTree` 写回 Host，`SetLayout` 留在适配器；投影树按 `Host.Revision()` 缓存，折叠状态按路径重建；`message()` 先报 `Host.Err()` 再报最近一次打开失败 |
+| `gui/lifecycle.go`（新） | `closeSession(Source)`：两条退出路径（`DestroyEvent`、Ctrl+Q）共用，`Host.Close` 的 3s 兜底经 `session.CloseTimeout` 传入；失败打印到 stderr 而不是吞掉 |
+| `gui/source.go` | `Source` 扩为 `Frame/Window/Open/SetViewport/SetTheme/SetLayout/SetTree`；`viewportSink` 更名 `sourceSink`，新增 `setTheme/setLayout/setTree/open/close` |
+| `gui/main.go` | `gide-gui [PROJECT]`（省略时用 `filepath.Abs(".")`）；`Start` 失败只打印，窗口仍打开空树；`u.sink = sourceSink{source}`；Ctrl+Q 与 DestroyEvent 都先 `closeSession` 再 `os.Exit` |
+| `gui/demo_source_test.go`（新） | `demoSource` 改为**仅测试编译**的夹具（20 万行假缓冲 + 固定树），`source_test.go` 的契约测试继续用它 |
+| `gui/view.go` | 树 Enter/点击文件 → `sink.open(path)`（目录仍折叠）；折叠/移动后 `sink.setTree`，F10 后 `sink.setTheme`，Ctrl+B 后 `sink.setLayout`——写回后由下一帧回显，所以快照不会重置视图状态；`quitNow` 删除（关闭顺序上移到 `main`） |
+| `core/session` | `Host.Theme/SetTheme`、`Host.Viewport/SetViewport`（按 `Buffer.Total()` 夹取，无文档时只保留 `Rows`）、`Host.Revision()`；`Buffer.Total()` |
+| `core/session/tree.go` | `RootName`/`baseName` 先折叠 `\` 再取 basename：GUI 传 `filepath.Abs` 的 Windows 根，旧实现只在 `/` 上切分，树头会显示整条盘路径（`gui/session_test.go` 抓到，`tree_test.go` 的旧“反斜杠原样保留”断言同步改期望） |
+
+三个刻意取舍：
+
+1. **`Frame()` 落在适配器，不是 `Host`。** G2/G3 记录都把 `Host.Frame` 写成冻结名，
+   但 `Frame` 要 `Theme`/`Layout`/`Git`/`Status` 这些分属配置、视图与 git 轮询的字段；
+   把它们塞进 Host 就是给 G5 造占位值。G4 的结论：`viewmodel.Frame` 由
+   `sessionSource` 组装，`Host` 只拥有它真正拥有的（文档、树、主题、视口）。
+2. **视图状态必须是“写回 + 回显”，不能只改本地帧。** 适配器每帧用 `Frame()` 覆盖
+   `u.frame`；如果 F10/Ctrl+B/树折叠只改本地字段，下一次快照就会把它们重置。
+   `SetTree` 还让适配器持有 `Cursor/Expanded`，核心只回放——折叠状态在 `Refresh`
+   后按键路径重放，不因文件集重建而丢失。
+3. **树按 revision 缓存。** `FileTree.Nodes()` 每次调用都重建整棵行切片；60Hz 下
+   一个万文件项目每帧分配一次。`sessionSource` 只在 `Host.Revision()` 变化时重建，
+   `SetTree` 直接换缓存值，指针相等的断言钉住了这点
+   （`TestSessionSourceServesTheRealProject`）。
+
+**验证（全部实跑）**：`./scripts/lint-boundary.sh` ok；`GOWORK=off go vet ./...` /
+`go build ./...` clean；`GOWORK=off go test -count=1 -p 2 ./internal/... ./cmd/...`
+全绿；`cd gui && go vet ./... && go test -count=1 -race ./...` ok（含新增
+`session_test.go` 的六个真磁盘用例与 `host_view_test.go` 的四个 Host 视图状态用例）。
+
+**G4 回滚**：删 `gui/session.go`/`lifecycle.go`/`session_test.go`，把
+`demo_source_test.go` 的内容搬回 `main.go`，`Source` 回到
+`Frame/Window/SetViewport`，`view.go` 去掉四处写回与 `sink.open`，`Host` 去掉
+Theme/Viewport/Revision/Total。GUI 回到演示数据；TUI 无影响。
+
 ## 被否方案
 
 | 方案 | 否决原因 |
@@ -289,9 +329,10 @@ cd gui && GOWORK=off go vet ./... && GOWORK=off go test -count=1 ./... && GOWORK
   规则 10（会话门面必须叫 `Host`）。三条都做过正负验证。
 - **`make check-gui`** 单独存在且**不入 `check` 依赖**：GUI 需要 CGO 与 GL 头，
   无工具链的机器仍须能跑 `make check`（这正是 `gui/` 是嵌套模块的原因）。
-- **阻塞已解除**：ADR-0014 §阶段 2.3 收尾完成后，G1b 与 G2 都已落地（2026-12-18）。
-  下一步是 **G3**（`Host.Window/OpenDocument/SaveDocument` 从 `ui/editor` 下沉 +
-  P2 诊断投影），它是 G4（GUI 接真会话）的唯一前置。
+- **阻塞已解除**：ADR-0014 §阶段 2.3 收尾完成后，G1b、G2、G3、G4 都已落地
+  （2026-12-18）。下一步是 **G5**：双适配器一致性 golden、关闭顺序 race，
+  以及 GUI 侧的 LSP/诊断投影与编辑写回（`Frame.Status.LSP`/`Diagnostics` 目前为空，
+  GUI 仍只读）。
 - **已知代价**：状态字段两处并存（`viewmodel.Status` 与 `ui/statusbar.Status`）在
   G5 之前是事实上的双轨；`Frame.Git` 与 `Status` 的 git 字段是**有意重复**
   （树打标记要文件列表，状态栏要计数，分两次读会让两者在一帧内不一致）。

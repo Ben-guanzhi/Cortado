@@ -88,6 +88,17 @@ type Host struct {
 	// OpenDocument/SaveDocument; the TUI injects it into its editor component so
 	// the widget and the session share one text.
 	buffer *Buffer
+	// revision increments whenever the file set is replaced, so a renderer that
+	// projects Tree into rows can cache the result and rebuild only on change.
+	revision uint64
+	// theme is the palette selection both adapters share (G1b's neutral type).
+	// The Host owns it because Frame is one snapshot: an adapter writes it, the
+	// core echoes it back, and a second adapter would see the same choice.
+	theme viewmodel.Theme
+	// viewport is the accepted scroll/selection position of the open buffer. The
+	// adapter writes (only it knows how many rows fit), the Host clamps against
+	// the buffer's real total and echoes, which is the ownership ADR-0015 fixed.
+	viewport viewmodel.Viewport
 	// closeFn runs the shutdown work Close waits for. Empty in G2 because there is
 	// nothing to shut down yet; G3 fills it in (didClose, LSP process, WaitGroup).
 	closeFn func(context.Context) error
@@ -179,11 +190,13 @@ func (h *Host) Start(ctx context.Context) error {
 		}
 		h.state = HostFailed
 		h.tree = BuildTree(h.root, nil)
+		h.revision++
 		h.mu.Unlock()
 		cancel()
 		return err
 	}
 	h.tree = BuildTree(h.root, files)
+	h.revision++
 	if h.state == HostOpening {
 		h.state = HostReady
 	}
@@ -334,6 +347,75 @@ func (h *Host) Tree() FileTree {
 	return h.tree
 }
 
+// Revision counts file-set replacements. A renderer caches its projected tree
+// rows and rebuilds only when this value changes; the file list itself is not
+// safe to compare cheaply.
+func (h *Host) Revision() uint64 {
+	if h == nil {
+		return 0
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.revision
+}
+
+// Theme is the shared palette selection. The zero value means "the default
+// built-in theme", which is what an adapter that has no config yet reports.
+func (h *Host) Theme() viewmodel.Theme {
+	if h == nil {
+		return viewmodel.Theme{}
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.theme
+}
+
+// SetTheme records the adapter's palette choice and returns what the session
+// accepted. The value is the neutral contract type, so a TUI/GUI switch cannot
+// leak tcell colours through the session.
+func (h *Host) SetTheme(theme viewmodel.Theme) viewmodel.Theme {
+	if h == nil {
+		return viewmodel.Theme{}
+	}
+	h.mu.Lock()
+	h.theme = theme
+	h.mu.Unlock()
+	return theme
+}
+
+// Viewport is the accepted scroll/selection position. It is empty until the
+// adapter writes one, which is the honest state for "nothing has been measured".
+func (h *Host) Viewport() viewmodel.Viewport {
+	if h == nil {
+		return viewmodel.Viewport{}
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.viewport
+}
+
+// SetViewport clamps the adapter's position against the open buffer and returns
+// the accepted value. When no document is open the position is zeroed but the row
+// count is kept: Rows is a measurement the adapter owns, not scroll state.
+func (h *Host) SetViewport(v viewmodel.Viewport) viewmodel.Viewport {
+	if h == nil {
+		return viewmodel.Viewport{}
+	}
+	total := 0
+	if h.buffer != nil {
+		total = h.buffer.Total()
+	}
+	if total == 0 {
+		v = viewmodel.Viewport{Rows: v.Rows}
+	} else {
+		v = v.Clamp(total)
+	}
+	h.mu.Lock()
+	h.viewport = v
+	h.mu.Unlock()
+	return v
+}
+
 // Refresh re-reads the file set. It is the hook a filesystem watcher or a
 // "reload project" action calls; a no-op error result leaves the old tree in place
 // rather than blanking the window on a transient failure.
@@ -358,6 +440,7 @@ func (h *Host) Refresh(ctx context.Context) error {
 	}
 	h.mu.Lock()
 	h.tree = BuildTree(root, files)
+	h.revision++
 	h.mu.Unlock()
 	return nil
 }

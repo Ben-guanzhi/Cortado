@@ -118,13 +118,12 @@ func (t FileTree) View(expanded map[string]bool, cursor int, open bool) viewmode
 // does the same fallback with filepath.Base, so both adapters label the tree
 // identically.
 //
-// It splits on "/" only, deliberately: the core is path-separator agnostic (a
-// remote project may hand back slash paths on any host), and every real root in
-// this codebase is a filesystem path whose separators the caller already
-// normalised. A Windows "C:\w\cortado" therefore keeps its backslashes here — the
-// TUI passes filepath.Base's answer, which is the one that has the drive letter.
+// A root is always a native filesystem path, so separators are normalised before
+// the basename is taken: on Windows `C:\w\cortado` used to come back whole,
+// because path.Base only splits on "/". A remote root already arrives in slash
+// form and passes through unchanged.
 func RootName(root string) string {
-	name := path.Base(root)
+	name := path.Base(slashPath(root))
 	if name == "." || name == "/" || name == "" {
 		return root
 	}
@@ -144,10 +143,19 @@ func splitSegments(slashPath string) []string {
 	return segments
 }
 
-// baseName is the display name of a slash path: its last segment.
-func baseName(slashPath string) string {
-	if segments := splitSegments(slashPath); len(segments) > 0 {
+// baseName is the display name of a slash path: its last segment. Native
+// separators are folded first, so a Windows path handed over by an adapter still
+// names its leaf.
+func baseName(name string) string {
+	if segments := splitSegments(slashPath(name)); len(segments) > 0 {
 		return segments[len(segments)-1]
 	}
-	return slashPath
+	return name
+}
+
+// slashPath folds Windows separators to slashes. It runs on every platform on
+// purpose: the core must name a Windows root the same way whether it is compiled
+// for Windows or for a remote client.
+func slashPath(value string) string {
+	return strings.ReplaceAll(value, `\`, "/")
 }

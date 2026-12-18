@@ -7,6 +7,13 @@
 ## [Unreleased]
 
 ### Added
+- GUI 适配器接入真实会话（ADR-0015 G4，预览形态）：`gide-gui [PROJECT]` 用
+  `internal/core/session.Host` 打开真实项目，文件树来自 `project.Files`（与 TUI
+  同一份），点击/Enter 文件经 `Host.OpenDocument` 打开；视口、主题、树折叠/选中
+  全部“适配器写、核心回显”（`Source.SetViewport/SetTheme/SetLayout/SetTree`），
+  每帧快照不再重置视图状态；投影树按 `Host.Revision()` 缓存（文件集未变不重建）；
+  退出经 `Host.Close` 的 3s 兜底（DestroyEvent 与 Ctrl+Q 共用）。演示数据源
+  `demoSource` 降为测试夹具；GUI 仍无 LSP/诊断/编辑写回（G5）
 - 进程外插件运行时（P4-2，ADR-0011，`docs/spec/plugin-protocol.md`）：注册表
   `.gide/extensions.json` / `~/.gide/extensions.json`（项目覆盖用户，合并 ≤16，
   命令 argv 上限、env 键数、文件大小全有界）；插件为 stdio JSON-RPC 2.0

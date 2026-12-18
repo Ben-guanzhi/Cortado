@@ -174,6 +174,21 @@ func (b *Buffer) Language() string {
 	return b.language
 }
 
+// Total is the number of buffer lines, 0 when nothing is open. It is the value
+// a viewport clamps against, so an adapter can ask for the bounds without
+// paying for a window.
+func (b *Buffer) Total() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.path == "" {
+		return 0
+	}
+	if b.lines == nil {
+		b.lines = strings.Split(b.text, "\n")
+	}
+	return len(b.lines)
+}
+
 // Dirty reports whether the text differs from what was last read or written.
 func (b *Buffer) Dirty() bool {
 	b.mu.RLock()

@@ -1,7 +1,7 @@
 # gide GUI adapter（嵌套模块）
 
-这是 ADR-0012 的第二个前端：一个只做渲染的薄适配器。当前是骨架，数据来自
-`internal/viewmodel` 的 demo，颜色来自 `internal/syntax`。
+这是 ADR-0012 的第二个前端：一个只做渲染的薄适配器。数据来自无头会话
+`internal/core/session`（经 `viewmodel` 投影），颜色来自 `internal/syntax`。
 
 ## 为什么是独立模块
 
@@ -18,7 +18,7 @@ Gio（那会要求每台机器和每个 CI runner 都装 C 工具链 + GL 头文
 ```sh
 cd gui
 go build -o ../dist/gide-gui .     # Windows: -o ../dist/gide-gui.exe
-../dist/gide-gui
+../dist/gide-gui [PROJECT]         # 省略 PROJECT 时用当前目录
 ```
 
 需要 CGO（Gio 的窗口/渲染层），Windows 用 MinGW-w64，Linux 需要 X11/Wayland + EGL。
@@ -39,9 +39,13 @@ go build -o ../dist/gide-gui .     # Windows: -o ../dist/gide-gui.exe
 
 | 文件 | 职责 | 可否有视图依赖 |
 |---|---|---|
-| `main.go` | 窗口循环、字体加载、demo 数据源（`demoSource` 实现 `Source`） | 只 app/Gio 窗口 |
-| `source.go` | `Source` 接口（G1a 后只有 `Frame()`/`Window()`/`SetViewport()`）+ `viewportSink`；见 `docs/PROPOSALS/` | 只 internal/viewmodel |
-| `source_test.go` | 接口可替换 + 每帧只取一次快照/一屏 + demo 契约 + V4/V6 接入断言 | 无 |
+| `main.go` | 窗口循环、字体加载、根目录参数、两条退出路径的关闭顺序 | 只 app/Gio 窗口 |
+| `session.go` | `sessionSource`：`core/session.Host` → `viewmodel.Frame` 的唯一投影；树按 revision 缓存，视图状态写回 Host | 只 internal/core/session + viewmodel |
+| `lifecycle.go` | `closeSession`：进程退出前跑 `Host.Close`（3s 兜底），两条退出路径共用 | 只 core/session |
+| `source.go` | `Source` 接口（`Frame`/`Window`/`Open`/`SetViewport`/`SetTheme`/`SetLayout`/`SetTree`）+ `sourceSink` | 只 internal/viewmodel |
+| `source_test.go` | 接口可替换 + 每帧只取一次快照/一屏 + 演示实现契约 + V4/V6 接入断言 | 无 |
+| `session_test.go` | 真会话：真磁盘项目 → 树/打开/窗口/视口夹取/主题/树状态回显/关闭幂等 | 无 |
+| `demo_source_test.go` | 测试夹具 `demoSource`（20 万行假缓冲），仅测试编译 | 无 |
 | `view.go` | 布局、焦点路由、事件排空；持有 `frame viewmodel.Frame`（每帧一次快照） | layout/widget |
 | `highlight.go` | 逐 token 着色：`internal/editor-core` 的 tree-sitter 引擎 → `viewmodel.Span`（同一套语法与词汇表，TUI/GUI 不会漂移） | 只 internal/editor-core + syntax |
 | `highlight_test.go` | span 拆分/重组、颜色同源、无语法降级、语言切换重建、缓存不跨文档 | 无 |
@@ -54,7 +58,7 @@ go build -o ../dist/gide-gui .     # Windows: -o ../dist/gide-gui.exe
 | `keys_test.go` | 键位表驱动 | 无 |
 | `view_test.go` | 焦点/滚动/IME/树焦点路由（无窗口） | 无 |
 
-## 当前状态（2026-12-16 更新）
+## 当前状态（2026-12-18 更新）
 
 - 已跑通：窗口、`viewmodel.Document` 可视窗口渲染、`viewmodel.Status` 状态栏、
   中文渲染、纵向滚动、键盘导航（↑/↓/PgUp/PgDn/Home/End）、Ctrl+Q 退出、
@@ -74,7 +78,15 @@ go build -o ../dist/gide-gui .     # Windows: -o ../dist/gide-gui.exe
 - 已落地（2026-12-16）：逐 token 语法高亮（`internal/editor-core` 的 tree-sitter
   引擎 → `viewmodel.Span`，颜色仍全部经 `palette` → `internal/syntax`）；文件树
   滚动与点击选中行（目录行点击同时折叠）。
-- 尚未做：真会话接线（等 `core/session` 抽离，提案 G1b–G5）。
+- 已落地（G4，2026-12-18）：**真会话接线**。`gui/session.go` 把
+  `internal/core/session.Host` 投影成 `viewmodel.Frame`，`gui/main.go` 用
+  `gide-gui [PROJECT]` 打开真实项目；文件树来自 `project.Files`（与 TUI 同一份），
+  点击/Enter 文件经 `Host.OpenDocument` 打开，状态栏路径是根相对路径，视口由
+  `Host.SetViewport` 按真实行数夹取后回显。主题/布局/树状态是“适配器写、核心回显”，
+  所以每帧快照不会把 F10、Ctrl+B 或树折叠重置掉。`demoSource` 移入
+  `demo_source_test.go`，生产路径不再引用。
+- 尚未做（G5）：双适配器一致性 golden、关闭顺序 race、LSP/诊断/编辑写回 GUI
+  （`Frame.Status.LSP`/`Diagnostics` 目前为空；GUI 仍无保存与编辑写回）。
 
 ## 逐 token 高亮
 
@@ -346,8 +358,9 @@ GOWORK=off go test -run TestThreeColumnFramebuffer -v .   # 需要 GPU 后端
 - **适配器是唯一写入方**（只有渲染器知道一屏几行），经 `Source.SetViewport` 写入；
 - 回显是权威的：核心的 clamp 可以否决适配器的算术，下一帧读到回显值才算生效。
 
-G0 起这条协议就已经在跑（`gui/source.go` 的 `viewportSink` + `gui/view.go` 的
-`publishViewport`），所以 G4 接线只换 sink 的目标，不再重新定义语义。
+G0 起这条协议就已经在跑（`gui/source.go` 的 `sourceSink` + `gui/view.go` 的
+`publishViewport`），G4 只换 sink 的目标（`sessionSource` → `Host.SetViewport`），
+语义未变。主题/布局/树状态自 G4 起走同一套“写回 + 回显”。
 
 夹具：`internal/viewmodel/frame_test.go`（零值 Frame 可绘制、Viewport 往返、
 Severity 编号与 `String()`）+ `gui/source_test.go`（`TestViewportWriteIsClampedAndEchoed`、

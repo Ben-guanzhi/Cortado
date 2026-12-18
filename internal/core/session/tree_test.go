@@ -208,11 +208,12 @@ func TestViewRootHeaderMatchesTheTUI(t *testing.T) {
 			t.Errorf("View.Root for %q = %q, want %q", root, got, want)
 		}
 	}
-	// A backslash root passes through untouched. Pinned so the day someone
-	// "fixes" it to split on both separators, the test records what changed.
-	windows := "C:\\" + "w" + "\\" + "cortado"
-	if got := RootName(windows); got != windows {
-		t.Errorf("RootName of a backslash root = %q, want it unchanged", got)
+	// A native Windows root names its leaf: the GUI passes os.Args through
+	// filepath.Abs, and the tree header must not be the whole drive path. This
+	// used to pass the root through untouched; the G4 GUI test caught it.
+	windows := `C:\w\cortado`
+	if got := RootName(windows); got != "cortado" {
+		t.Errorf("RootName of a backslash root = %q, want cortado", got)
 	}
 }
 

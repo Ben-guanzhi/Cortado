@@ -18,22 +18,36 @@ import (
 // ever depends on demoSource again, this file stops compiling against the test
 // that swaps it.
 type fakeSource struct {
-	total     int
-	frames    int                  // one entry per Frame call
-	windows   []viewmodel.Viewport // one entry per Window call
-	writes    []viewmodel.Viewport // one entry per SetViewport call
-	viewport  viewmodel.Viewport
-	closePref viewmodel.Layout
+	total      int
+	frames     int                  // one entry per Frame call
+	windows    []viewmodel.Viewport // one entry per Window call
+	writes     []viewmodel.Viewport // one entry per SetViewport call
+	viewport   viewmodel.Viewport
+	closePref  viewmodel.Layout
+	opened     []string
+	themes     []viewmodel.Theme
+	layouts    []viewmodel.Layout
+	trees      []viewmodel.Tree
+	tree       viewmodel.Tree
+	frameTheme viewmodel.Theme
 }
 
 func (f *fakeSource) Frame() viewmodel.Frame {
 	f.frames++
+	theme := viewmodel.Theme{Name: "light"}
+	if f.frameTheme.Name != "" {
+		theme = f.frameTheme
+	}
+	tree := viewmodel.Tree{Root: "fake"}
+	if f.tree.Root != "" {
+		tree = f.tree
+	}
 	return viewmodel.Frame{
 		Project:  viewmodel.Project{Name: "fake", Root: "/fake"},
 		Document: f.window(0, 1),
 		Status:   viewmodel.Status{Branch: "main", Path: "real.java", LSP: viewmodel.LSPReady, Modified: 1},
-		Tree:     viewmodel.Tree{Root: "fake"},
-		Theme:    viewmodel.Theme{Name: "light"},
+		Tree:     tree,
+		Theme:    theme,
 		Layout:   f.closePref,
 		Viewport: f.viewport,
 		Git:      viewmodel.GitStatus{Branch: "main", Changed: []viewmodel.ChangedFile{{Path: "real.java", Kind: "modified"}}},
@@ -63,12 +77,34 @@ func (f *fakeSource) SetViewport(v viewmodel.Viewport) {
 	f.viewport = v.Clamp(f.total)
 }
 
+// The other write paths are recorded the same way, so a test can assert that a
+// keystroke went through the seam rather than only mutating the local frame.
+func (f *fakeSource) Open(path string) error {
+	f.opened = append(f.opened, path)
+	return nil
+}
+
+func (f *fakeSource) SetTheme(theme viewmodel.Theme) {
+	f.themes = append(f.themes, theme)
+	f.frameTheme = theme
+}
+
+func (f *fakeSource) SetLayout(layout viewmodel.Layout) {
+	f.layouts = append(f.layouts, layout)
+	f.closePref = layout
+}
+
+func (f *fakeSource) SetTree(tree viewmodel.Tree) {
+	f.trees = append(f.trees, tree)
+	f.tree = tree
+}
+
 // TestSourceIsSwappable is the seam test: build a ui from the fake exactly the
 // way main.go builds it from the demo, and assert nothing demo-specific leaked.
 func TestSourceIsSwappable(t *testing.T) {
 	var source Source = &fakeSource{total: 5000, closePref: viewmodel.Layout{TreeOpen: false}}
 	u := newUI(source.Frame())
-	u.sink = viewportSink{source: source}
+	u.sink = sourceSink{source: source}
 	u.applyFrame(source, visibleRows)
 
 	if u.frame.Document.Path != "real.java" {
@@ -99,7 +135,7 @@ func TestFrameAsksForOneWindowOnly(t *testing.T) {
 	fake := &fakeSource{total: 200000}
 	var source Source = fake
 	u := newUI(source.Frame())
-	u.sink = viewportSink{source: source}
+	u.sink = sourceSink{source: source}
 
 	fake.frames, fake.windows = 0, nil
 	u.applyFrame(source, visibleRows)
@@ -150,7 +186,7 @@ func TestDemoSourceImplementsSourceContract(t *testing.T) {
 // clamp (not the adapter's arithmetic) is authoritative.
 func TestViewportWriteIsClampedAndEchoed(t *testing.T) {
 	fake := &fakeSource{total: 100}
-	sink := viewportSink{source: fake}
+	sink := sourceSink{source: fake}
 
 	// The adapter believes it is far past the end; the core clamps.
 	accepted := sink.push(viewmodel.Viewport{FirstLine: 5000, Cursor: 9000, Rows: 10})
@@ -172,7 +208,7 @@ func TestViewportWriteIsClampedAndEchoed(t *testing.T) {
 	}
 
 	// A nil sink (headless tests without a source) must be a no-op, not a panic.
-	var none viewportSink
+	var none sourceSink
 	if got := none.push(viewmodel.Viewport{Cursor: 3, Rows: 5}); got.Cursor != 3 {
 		t.Fatalf("nil sink changed the viewport to %+v", got)
 	}
@@ -183,7 +219,7 @@ func TestViewportWriteIsClampedAndEchoed(t *testing.T) {
 func TestKeyboardScrollPublishesToSource(t *testing.T) {
 	u, router, gtx := headless(t)
 	fake := &fakeSource{total: 100}
-	u.sink = viewportSink{source: fake}
+	u.sink = sourceSink{source: fake}
 	gtx.Execute(key.FocusCmd{Tag: &u.pane})
 	gtx = frame(t, u, router, gtx)
 

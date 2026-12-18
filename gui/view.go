@@ -3,7 +3,6 @@ package main
 import (
 	"image"
 	"image/color"
-	"os"
 	"unicode/utf8"
 
 	"gioui.org/io/event"
@@ -67,11 +66,11 @@ type ui struct {
 	// spans is this frame's token batch, nil when nothing could be coloured.
 	spans *viewmodel.Highlighted
 
-	// sink writes the shared viewport back to the source. The viewport itself is
-	// contract state (viewmodel.Frame includes it); this field only owns the write
-	// path, and is zero until main() binds it (headless tests leave it unbound,
-	// which keeps them single-adapter).
-	sink viewportSink
+	// sink writes view state back to the source (viewport, theme, layout, tree
+	// selection). Those values are contract state (viewmodel.Frame includes
+	// them); this field only owns the write path, and is zero until main() binds
+	// it (headless tests leave it unbound, which keeps them single-adapter).
+	sink sourceSink
 
 	pane  paneTag
 	treeF treeTag
@@ -218,6 +217,7 @@ func (u *ui) handleKeys(gtx layout.Context) {
 			}
 			if intent := treeIntent(ev); intent == intentToggleTree {
 				u.frame.Layout.TreeOpen = !u.frame.Layout.TreeOpen
+				u.sink.setLayout(u.frame.Layout)
 				if !u.frame.Layout.TreeOpen && treeFocused {
 					gtx.Execute(key.FocusCmd{Tag: &u.pane})
 				}
@@ -249,6 +249,7 @@ func (u *ui) handleKeys(gtx layout.Context) {
 					step = -1
 				}
 				u.frame.Theme = u.frame.Theme.Cycle(step)
+				u.sink.setTheme(u.frame.Theme)
 				u.refreshPalette()
 				continue
 			}
@@ -267,8 +268,9 @@ func (u *ui) handleKeys(gtx layout.Context) {
 	}
 }
 
-// applyTree is the tree's whole input vocabulary: move the selection, toggle a
-// directory. It writes only viewmodel.Tree, never a service.
+// applyTree is the tree's whole input vocabulary: move the selection, open a
+// file, toggle a directory. It writes only viewmodel.Tree plus the one session
+// call an open needs; it never touches a service itself.
 func (u *ui) applyTree(intent intent) {
 	switch intent {
 	case intentTreeUp:
@@ -276,8 +278,20 @@ func (u *ui) applyTree(intent intent) {
 	case intentTreeDown:
 		u.frame.Tree = u.frame.Tree.Move(1)
 	case intentTreeToggle:
-		u.frame.Tree = u.frame.Tree.Toggle()
+		node, ok := u.frame.Tree.Selected()
+		if !ok {
+			return
+		}
+		if node.Dir {
+			u.frame.Tree = u.frame.Tree.Toggle()
+		} else {
+			// Enter on a file opens it, which is the one thing the tree can do
+			// beyond moving the selection.
+			u.sink.open(node.Path)
+			return
+		}
 	}
+	u.sink.setTree(u.frame.Tree)
 }
 
 func (u *ui) apply(intent intent) {
@@ -462,7 +476,10 @@ func (u *ui) treeColumn(th *material.Theme) layout.Widget {
 					gtx.Execute(key.FocusCmd{Tag: &u.treeF})
 					if node.Dir {
 						u.frame.Tree = u.frame.Tree.Toggle()
+					} else {
+						u.sink.open(node.Path)
 					}
+					u.sink.setTree(u.frame.Tree)
 				}
 				return row(gtx)
 			}))
@@ -784,14 +801,4 @@ func itoa(value int) string {
 		digits[i] = '-'
 	}
 	return string(digits[i:])
-}
-
-// quitNow ends the process. Gio's app.Main blocks forever on desktop platforms,
-// so returning from the event goroutine would make the runtime report a deadlock
-// instead of exiting; the window is the only one, so exiting is correct.
-func (u *ui) quitNow() {
-	if !u.quit {
-		return
-	}
-	os.Exit(0)
 }
