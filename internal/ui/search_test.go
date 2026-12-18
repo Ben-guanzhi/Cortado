@@ -23,42 +23,6 @@ func writeSearchFile(t *testing.T, path string) {
 	}
 }
 
-func TestProjectFilesSkipsBuildDirectories(t *testing.T) {
-	root := t.TempDir()
-	writeSearchFile(t, filepath.Join(root, "src", "main", "java", "App.java"))
-	writeSearchFile(t, filepath.Join(root, "target", "classes", "App.class"))
-	writeSearchFile(t, filepath.Join(root, "node_modules", "pkg", "x.js"))
-	writeSearchFile(t, filepath.Join(root, ".git", "config"))
-	files, err := projectFiles(context.Background(), root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]bool{"src/main/java/App.java": true}
-	if len(files) != len(want) {
-		t.Fatalf("files = %v, want only %v", files, want)
-	}
-	for _, file := range files {
-		if !want[file] {
-			t.Fatalf("unexpected file %q", file)
-		}
-	}
-}
-
-func TestProjectFilesRejectsMissingRoot(t *testing.T) {
-	if _, err := projectFiles(context.Background(), filepath.Join(t.TempDir(), "missing")); err == nil {
-		t.Fatal("expected an error for a missing root")
-	}
-}
-
-func TestProjectFilesHonorsContextCancellation(t *testing.T) {
-	root := t.TempDir()
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := projectFiles(ctx, root); err == nil {
-		t.Fatal("expected cancellation error")
-	}
-}
-
 func TestRankSearchEntriesOrdersAndFilters(t *testing.T) {
 	router := &KeyRouter{actions: map[Action]keymap.Binding(keymapBindingForTest())}
 	files := []string{

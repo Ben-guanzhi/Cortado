@@ -22,7 +22,7 @@ import (
 	forestxml "github.com/alexaandru/go-sitter-forest/xml"
 	forestyaml "github.com/alexaandru/go-sitter-forest/yaml"
 
-	"gide/internal/ui/theme"
+	"gide/internal/syntax"
 )
 
 // MaxHighlightSize is the source size above which highlighting is skipped.
@@ -59,7 +59,7 @@ func LanguageForPath(path string) Language {
 // rendering token.
 type HighlightCluster struct {
 	Width int
-	Token theme.Token
+	Token syntax.Token
 }
 
 // HighlightLine is the per-line rendering model: cell token indexes plus the
@@ -156,7 +156,7 @@ func (h *highlighter) Highlight(ctx context.Context, source []byte) (HighlightRe
 	h.treeSource = append(h.treeSource[:0], source...)
 
 	lineStarts := buildLineStarts(source)
-	styles := make([]theme.Token, len(source))
+	styles := make([]syntax.Token, len(source))
 	walkSyntax(h.tree.RootNode(), func(node *ts.Node) {
 		start, end := int(node.StartByte()), int(node.EndByte())
 		if start < 0 || end <= start || end > len(source) {
@@ -228,7 +228,7 @@ func buildLineStarts(source []byte) []int {
 	return starts
 }
 
-func buildHighlightLine(text string, styles []theme.Token) HighlightLine {
+func buildHighlightLine(text string, styles []syntax.Token) HighlightLine {
 	line := HighlightLine{}
 	graphemes := uniseg.NewGraphemes(text)
 	for graphemes.Next() {
@@ -240,7 +240,7 @@ func buildHighlightLine(text string, styles []theme.Token) HighlightLine {
 		for column := 0; column < width; column++ {
 			line.Cells = append(line.Cells, len(line.Clusters))
 		}
-		token := theme.Token("")
+		token := syntax.Token("")
 		if from < len(styles) {
 			token = styles[from]
 		}
@@ -372,59 +372,59 @@ var javaKeywords = map[string]bool{
 	"while": true, "with": true, "yield": true,
 }
 
-func tokenForNode(node *ts.Node, kind Language) theme.Token {
+func tokenForNode(node *ts.Node, kind Language) syntax.Token {
 	typeName := node.Kind()
 	switch kind {
 	case LanguageJava:
 		switch typeName {
 		case "line_comment", "block_comment":
-			return theme.Comment
+			return syntax.Comment
 		case "string_literal", "character_literal", "decimal_integer_literal", "hex_integer_literal", "octal_integer_literal", "decimal_floating_point_literal", "hex_floating_point_literal":
-			return theme.String
+			return syntax.String
 		case "annotation", "marker_annotation":
-			return theme.Annotation
+			return syntax.Annotation
 		case "true", "false", "null_literal":
-			return theme.Keyword
+			return syntax.Keyword
 		}
 		if javaKeywords[typeName] {
-			return theme.Keyword
+			return syntax.Keyword
 		}
 	case LanguageYAML:
 		switch typeName {
 		case "comment":
-			return theme.Comment
+			return syntax.Comment
 		case "double_quote_scalar", "single_quote_scalar", "block_scalar", "string_scalar", "integer_scalar", "float_scalar":
-			return theme.String
+			return syntax.String
 		case "boolean_scalar", "null_scalar", "tag", "yaml_directive", "tag_directive", "reserved_directive":
-			return theme.Keyword
+			return syntax.Keyword
 		}
 	case LanguageProperties:
 		switch typeName {
 		case "comment":
-			return theme.Comment
+			return syntax.Comment
 		case "key":
-			return theme.Keyword
+			return syntax.Keyword
 		case "value", "escape":
-			return theme.String
+			return syntax.String
 		}
 	case LanguageXML:
 		switch typeName {
 		case "Comment":
-			return theme.Comment
+			return syntax.Comment
 		case "AttValue", "CData", "URI":
-			return theme.String
+			return syntax.String
 		case "Name":
 			parent := node.Parent()
 			if parent != nil {
 				switch parent.Kind() {
 				case "STag", "ETag", "EmptyElemTag", "elementdecl", "AttlistDecl":
-					return theme.Keyword
+					return syntax.Keyword
 				case "Attribute", "PseudoAtt":
-					return theme.Annotation
+					return syntax.Annotation
 				}
 			}
 		case "xml", "version", "encoding", "standalone", "DOCTYPE", "ELEMENT", "ATTLIST", "ENTITY", "NOTATION":
-			return theme.Keyword
+			return syntax.Keyword
 		}
 	}
 	return ""

@@ -1,0 +1,364 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"gide/internal/core/project"
+	"gide/internal/viewmodel"
+)
+
+// ErrCloseTimeout is returned by Close when a resource did not finish shutting
+// down inside CloseTimeout (ADR-0015 §6). Exiting must not hang on a wedged
+// language server, so Close gives up and reports instead of blocking forever.
+var ErrCloseTimeout = errors.New("session close timed out")
+
+// CloseTimeout bounds the whole Close sequence. Three seconds is the budget the
+// proposal named; it is a bound on *waiting*, not on the work itself.
+const CloseTimeout = 3 * time.Second
+
+// HostState is the session's lifecycle phase. The zero value is HostOpening, so a
+// Host that was constructed but never started reports "opening" rather than a
+// phase that never happened.
+type HostState int
+
+const (
+	// HostOpening is the phase before Start has run.
+	HostOpening HostState = iota
+	// HostReady means Start returned and the session is serving frames.
+	HostReady
+	// HostClosing means Close has begun; Frame still returns the last snapshot so
+	// a renderer mid-paint does not see a half-torn-down session.
+	HostClosing
+	// HostClosed is terminal: Close has returned.
+	HostClosed
+	// HostFailed means Start failed. The error is in Start's return value; the
+	// state exists so a caller polling State() can tell "not yet" from "broken".
+	HostFailed
+)
+
+// String is the spelling a status line or a log uses. The wording is contract:
+// both adapters show it, so a rename is a breaking change (ADR-0012 §4).
+func (s HostState) String() string {
+	switch s {
+	case HostOpening:
+		return "opening"
+	case HostReady:
+		return "ready"
+	case HostClosing:
+		return "closing"
+	case HostClosed:
+		return "closed"
+	case HostFailed:
+		return "failed"
+	}
+	return "unknown"
+}
+
+// Host is the session facade (ADR-0015 §3). It owns a project's file set and its
+// lifecycle, and it produces the read-only snapshot a renderer draws.
+//
+// G2 scope, deliberately narrow: the file set and the lifecycle. Document I/O,
+// Window and diagnostics stay in the adapters until G3 — putting them here now
+// would mean moving code that only the TUI exercises, which is exactly the
+// "change internal/ui in G2" the proposal forbids.
+//
+// A Host is safe for concurrent use: the renderer goroutine calls Frame(), the
+// lifecycle owner calls Start/Close, and a poller may call Refresh.
+type Host struct {
+	mu sync.RWMutex
+
+	state   HostState
+	root    string
+	tree    FileTree
+	err     error
+	started time.Time
+
+	// source supplies the file set. Swapped in tests; production uses the disk.
+	source project.Source
+	// closeFn runs the shutdown work Close waits for. Empty in G2 because there is
+	// nothing to shut down yet; G3 fills it in (didClose, LSP process, WaitGroup).
+	closeFn func(context.Context) error
+
+	// cancel stops anything started with the session's own context.
+	cancel context.CancelFunc
+	// sessionCtx is the context work handed to Close. It is derived from Start's
+	// context with WithoutCancel, so it outlives the caller's shutdown signal and
+	// Close can cancel exactly what Start started.
+	sessionCtx context.Context
+	// done is closed when shutdown work finishes, so Close can wait with a bound.
+	done chan struct{}
+}
+
+// HostOptions configures a Host. Zero value means "walk the disk".
+type HostOptions struct {
+	// Source overrides the file-set source. Nil means project.NewLocalSource(root).
+	Source project.Source
+	// CloseWork runs during Close, before the timeout is applied. It is where G3
+	// hangs didClose / process shutdown / WaitGroup waits.
+	CloseWork func(context.Context) error
+}
+
+// NewHost builds a Host for root without starting it. Start does the work, so a
+// caller can construct the whole wiring before the event loop runs.
+//
+// An empty root is legal: it yields an empty tree and a Ready host, which is what
+// "gide with no project open" looks like. A root that cannot be read is *not* an
+// error here — Start reports it, because construction should not fail on I/O.
+func NewHost(root string, options HostOptions) *Host {
+	return &Host{
+		state:   HostOpening,
+		root:    root,
+		source:  options.Source,
+		closeFn: options.CloseWork,
+		done:    make(chan struct{}),
+	}
+}
+
+// Start reads the project file set and moves the host to Ready.
+//
+// A walk failure is recorded and reported, but it does not leave the host unusable:
+// the session still serves an empty tree and the error, so the UI can show "no
+// files" plus the reason instead of dying. That is the same tolerance
+// project.Files already has for a non-directory root.
+func (h *Host) Start(ctx context.Context) error {
+	if h == nil {
+		return errors.New("session: nil host")
+	}
+	h.mu.Lock()
+	if h.state != HostOpening {
+		state, err := h.state, h.err
+		h.mu.Unlock()
+		return fmt.Errorf("session: Start called in state %s: %w", state, err)
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		h.state = HostFailed
+		h.err = ctxErr
+		h.mu.Unlock()
+		return ctxErr
+	}
+	// The session's own context: Close cancels it, which stops a walk that is still
+	// running while shutdown begins.
+	sessionCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	h.cancel = cancel
+	h.sessionCtx = sessionCtx
+	h.mu.Unlock()
+
+	source := h.source
+	if source == nil {
+		source = project.NewLocalSource(h.root)
+	}
+	files, err := source.List(sessionCtx)
+
+	h.mu.Lock()
+	h.err = err
+	h.started = time.Now()
+	if err != nil {
+		// Cancellation during shutdown is not a failure worth keeping: the state is
+		// Closing/Closed by then, and the error would outlive the session.
+		if errors.Is(err, context.Canceled) && h.state != HostOpening {
+			h.mu.Unlock()
+			cancel()
+			return err
+		}
+		h.state = HostFailed
+		h.tree = BuildTree(h.root, nil)
+		h.mu.Unlock()
+		cancel()
+		return err
+	}
+	h.tree = BuildTree(h.root, files)
+	if h.state == HostOpening {
+		h.state = HostReady
+	}
+	h.mu.Unlock()
+	return nil
+}
+
+// Close runs the shutdown work once and moves the host to Closed.
+//
+// It is idempotent: a second Close returns the first one's outcome without running
+// the work again, because "close" is often called from two places (the action
+// handler and the teardown path) and running shutdown twice is how a process gets
+// killed twice.
+//
+// The work runs under a CloseTimeout bound. On timeout Close reports
+// ErrCloseTimeout and still marks the host closed — a wedged child process must not
+// be able to hold the editor open.
+func (h *Host) Close(ctx context.Context) error {
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	if h.state == HostClosed {
+		err := h.err
+		h.mu.Unlock()
+		return err
+	}
+	h.state = HostClosing
+	cancel, work, done, sessionCtx := h.cancel, h.closeFn, h.done, h.sessionCtx
+	h.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+
+	var err error
+	if work != nil {
+		// The work is handed the *session* context, cancelled just above, so a worker
+		// that respects ctx sees the shutdown immediately. Close's own ctx only bounds
+		// how long we wait.
+		err = h.runWork(ctx, sessionCtx, work, done)
+	} else {
+		// Nothing to run: close the done channel so a waiter is not left blocked.
+		close(done)
+	}
+
+	h.mu.Lock()
+	h.state = HostClosed
+	// A worker that ignored cancellation keeps running after Close returns; the
+	// bound is what stops it from living forever, and ErrCloseTimeout is how the
+	// caller learns that happened rather than assuming a clean shutdown.
+	if errors.Is(err, ErrCloseTimeout) {
+		h.err = err
+	}
+	h.mu.Unlock()
+	return err
+}
+
+// runWork applies the CloseTimeout bound and makes sure it actually bounds
+// something.
+//
+// Two contexts have distinct jobs, and conflating them was a real bug: bound is the
+// caller's deadline (how long Close waits), session is the shutdown signal handed
+// to the worker. On timeout the worker's context is *also* cancelled, because a
+// bound that only stops waiting leaks the goroutine it gave up on.
+func (h *Host) runWork(bound, session context.Context, work func(context.Context) error, done chan struct{}) error {
+	waitCtx := bound
+	timed := false
+	if _, hasDeadline := bound.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		waitCtx, cancel = context.WithTimeout(bound, CloseTimeout)
+		defer cancel()
+		timed = true
+	}
+	if session == nil {
+		// Start never ran, so there is no session context to cancel; the caller's
+		// context is the only signal available.
+		session = bound
+	}
+	// The worker gets its own cancellable context derived from the session one, so
+	// giving up on it does not disturb anything else that shares the session.
+	workCtx, stopWork := context.WithCancel(session)
+	defer stopWork()
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- work(workCtx)
+		close(done)
+	}()
+	select {
+	case err := <-errCh:
+		return err
+	case <-waitCtx.Done():
+		if timed {
+			stopWork()
+		}
+		return fmt.Errorf("%w after %s", ErrCloseTimeout, CloseTimeout)
+	}
+}
+
+// State reports the lifecycle phase. It never blocks on I/O.
+func (h *Host) State() HostState {
+	if h == nil {
+		return HostClosed
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.state
+}
+
+// Root reports the project root.
+func (h *Host) Root() string {
+	if h == nil {
+		return ""
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.root
+}
+
+// Project is the renderer-facing project identity: the tree header name plus the
+// absolute root. viewmodel.Project is a contract type, so both adapters read the
+// same shape.
+func (h *Host) Project() viewmodel.Project {
+	root := h.Root()
+	return viewmodel.Project{Name: RootName(root), Root: absRoot(root)}
+}
+
+// Err reports the failure Start hit, if any. A nil error with a Ready host is the
+// normal case.
+func (h *Host) Err() error {
+	if h == nil {
+		return nil
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.err
+}
+
+// Tree is the current file-set projection. Collapse state is *not* in here: it is
+// per-window UI state, so callers pass it to FileTree.View.
+func (h *Host) Tree() FileTree {
+	if h == nil {
+		return FileTree{}
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.tree
+}
+
+// Refresh re-reads the file set. It is the hook a filesystem watcher or a
+// "reload project" action calls; a no-op error result leaves the old tree in place
+// rather than blanking the window on a transient failure.
+func (h *Host) Refresh(ctx context.Context) error {
+	if h == nil {
+		return errors.New("session: nil host")
+	}
+	h.mu.RLock()
+	state := h.state
+	h.mu.RUnlock()
+	if state != HostReady {
+		return fmt.Errorf("session: Refresh in state %s", state)
+	}
+	root := h.Root()
+	source := h.source
+	if source == nil {
+		source = project.NewLocalSource(root)
+	}
+	files, err := source.List(ctx)
+	if err != nil {
+		return err
+	}
+	h.mu.Lock()
+	h.tree = BuildTree(root, files)
+	h.mu.Unlock()
+	return nil
+}
+
+// absRoot resolves the root for display. An empty root stays empty, because
+// viewmodel.Project uses "" for "nothing open" and "." would be a lie.
+func absRoot(root string) string {
+	if root == "" {
+		return ""
+	}
+	absolute, err := filepath.Abs(root)
+	if err != nil {
+		return root
+	}
+	return absolute
+}

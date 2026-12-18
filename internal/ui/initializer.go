@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"time"
 
 	"gide/internal/event"
@@ -15,13 +14,6 @@ import (
 type initializerOptions struct {
 	generator spring.ProjectGenerator
 	target    string
-}
-
-func WithProjectInitializer(generator spring.ProjectGenerator, currentProjectPath string) Option {
-	return func(ide *IDE) {
-		ide.initializerOptions.generator = generator
-		ide.initializerOptions.target = filepath.Dir(currentProjectPath)
-	}
 }
 
 func (a *IDE) showNewProject() {

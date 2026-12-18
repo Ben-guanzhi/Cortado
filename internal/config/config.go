@@ -12,7 +12,7 @@ import (
 
 	"gide/internal/keymap"
 	"gide/internal/spring"
-	"gide/internal/ui/theme"
+	"gide/internal/syntax"
 )
 
 type Config struct {
@@ -209,7 +209,7 @@ func (c *Config) normalize() error {
 	if c.Theme == "" {
 		c.Theme = "Dark"
 	}
-	if _, err := theme.Resolve(c.Theme, c.ThemeColors); err != nil {
+	if _, _, err := syntax.Resolve(c.Theme, c.ThemeColors); err != nil {
 		return err
 	}
 	if c.ThemeColors == nil {

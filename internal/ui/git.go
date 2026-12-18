@@ -12,7 +12,6 @@ import (
 
 	"gide/internal/event"
 	"gide/internal/git"
-	editorui "gide/internal/ui/editor"
 	"gide/internal/ui/modal"
 )
 
@@ -22,33 +21,6 @@ type gitOptions struct {
 	service  git.Service
 	path     string
 	interval time.Duration
-}
-
-// WithFileSource overrides the Search Everywhere file source (remote mode
-// injects a protocol-backed source).
-func WithFileSource(source FileSource) Option {
-	return func(ide *IDE) { ide.fileSource = source }
-}
-
-// WithFileAccess overrides editor file I/O (remote mode injects a protocol
-// proxy).
-func WithFileAccess(access editorui.FileAccess) Option {
-	return func(ide *IDE) { ide.files = access }
-}
-
-func WithGitService(service git.Service, repoPath string) Option {
-	return func(ide *IDE) {
-		ide.gitOptions.service = service
-		ide.gitOptions.path = repoPath
-	}
-}
-
-func WithGitPollInterval(interval time.Duration) Option {
-	return func(ide *IDE) {
-		if interval > 0 {
-			ide.gitOptions.interval = interval
-		}
-	}
 }
 
 type gitTaskResult struct {

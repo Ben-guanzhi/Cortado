@@ -4,24 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"go.lsp.dev/protocol"
 
+	"gide/internal/core/project"
 	"gide/internal/keymap"
 	"gide/internal/lsp"
 	editorui "gide/internal/ui/editor"
 	"gide/internal/ui/modal"
 )
-
-// searchEntryBudget bounds one file-index walk, mirroring the LSP project
-// probe: enough for real repositories, bounded so huge trees cannot stall the
-// UI goroutine longer than a frame or two.
-const searchEntryBudget = 50000
 
 // searchCategory identifies an entry kind in the Search Everywhere box.
 type searchCategory string
@@ -46,88 +40,14 @@ type searchEntry struct {
 	pluginCommand string
 }
 
-// skippedSearchDirs never contribute entries and are pruned from the walk.
-var skippedSearchDirs = map[string]bool{
-	".git": true, ".hg": true, "node_modules": true, "target": true,
-	"build": true, "out": true, "dist": true, ".gradle": true,
-	".idea": true, ".vscode": true, "vendor": true, "bin": true, "obj": true,
-}
-
-// projectFiles walks root (bounded) and returns regular files as project-
-// relative slash paths, sorted for stable ranking.
-func projectFiles(ctx context.Context, root string) ([]string, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	absolute, err := filepath.Abs(root)
-	if err != nil {
-		return nil, err
-	}
-	info, err := os.Stat(absolute)
-	if err != nil {
-		return nil, err
-	}
-	if !info.IsDir() {
-		return nil, nil
-	}
-	var files []string
-	entries := 0
-	err = filepath.WalkDir(absolute, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		entries++
-		if entries > searchEntryBudget {
-			return fs.SkipAll
-		}
-		if entry.IsDir() {
-			if path != absolute && skippedSearchDirs[entry.Name()] {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if !entry.Type().IsRegular() {
-			return nil
-		}
-		relative, err := filepath.Rel(absolute, path)
-		if err != nil {
-			return nil
-		}
-		files = append(files, filepath.ToSlash(relative))
-		return nil
-	})
-	if err != nil && !isSkipAll(err) {
-		return nil, err
-	}
-	sort.Strings(files)
-	return files, nil
-}
-
-func isSkipAll(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "SkipAll")
-}
-
-// FileSource supplies the file set for Search Everywhere. The local source
+// FileSource is the headless file-set supplier (ADR-0014). The local source
 // walks the disk; the remote source lists through remote.file.list so search
 // works identically on a remote project.
-type FileSource interface {
-	List(ctx context.Context) ([]string, error)
-}
+type FileSource = project.Source
 
 // newLocalFileSource wraps the disk walk behind FileSource.
 func newLocalFileSource(root string) FileSource {
-	return localFileSource{root: root}
-}
-
-type localFileSource struct {
-	root string
-}
-
-func (s localFileSource) List(ctx context.Context) ([]string, error) {
-	return projectFiles(ctx, s.root)
+	return project.NewLocalSource(root)
 }
 
 const maxSearchResults = 50
@@ -254,7 +174,7 @@ func (a *IDE) showSearchEverywhere() {
 		if a.fileSource != nil {
 			files, err = a.fileSource.List(ctx)
 		} else {
-			files, err = projectFiles(ctx, a.projectRoot)
+			files, err = project.Files(ctx, a.projectRoot)
 		}
 		if err != nil {
 			return nil, err

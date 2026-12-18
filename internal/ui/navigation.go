@@ -30,24 +30,23 @@ func (a *IDE) requestCompletion() {
 		a.setNotice(errors.New("open a source file before requesting completion"))
 		return
 	}
-	revision := a.documentRevision
+	revision := a.documentRevision()
 	navigation := a.navigationRevision
 	position := lspPosition(text, component.CursorPosition())
 	a.workers.Add(1)
 	go func() {
 		defer a.workers.Done()
-		a.documents.mu.Lock()
-		err := a.documents.applyLocked(a.inputCtx, path, text)
 		var list protocol.CompletionList
-		if err == nil {
-			list, err = a.languageServer.Completion(a.inputCtx, protocol.DocumentURI(uri.File(path)), position)
-		}
-		a.documents.mu.Unlock()
+		err := a.documents.Do(a.inputCtx, path, text, func() error {
+			var requestErr error
+			list, requestErr = a.languageServer.Completion(a.inputCtx, protocol.DocumentURI(uri.File(path)), position)
+			return requestErr
+		})
 		if ctx := a.inputCtx; ctx.Err() != nil {
 			return
 		}
 		_ = a.terminal.queueUpdate(a.inputCtx, func() {
-			if navigation != a.navigationRevision || revision != a.documentRevision || a.activeEditor != component || a.presenter.IsActive() {
+			if navigation != a.navigationRevision || revision != a.documentRevision() || a.activeEditor != component || a.presenter.IsActive() {
 				return
 			}
 			if err != nil {
@@ -78,7 +77,7 @@ func (a *IDE) showCompletion(component *editorui.Component, items []protocol.Com
 		if selected < 0 {
 			return
 		}
-		if revision != a.documentRevision || a.activeEditor != component {
+		if revision != a.documentRevision() || a.activeEditor != component {
 			a.setNotice(errors.New("completion result is stale"))
 			return
 		}
@@ -206,21 +205,20 @@ func (a *IDE) requestDefinition() {
 		a.setNotice(errors.New("open a source file before navigating"))
 		return
 	}
-	revision := a.documentRevision
+	revision := a.documentRevision()
 	navigation := a.navigationRevision
 	position := lspPosition(text, component.CursorPosition())
 	a.workers.Add(1)
 	go func() {
 		defer a.workers.Done()
-		a.documents.mu.Lock()
-		err := a.documents.applyLocked(a.inputCtx, path, text)
 		var locations []protocol.Location
-		if err == nil {
-			locations, err = a.languageServer.Definition(a.inputCtx, protocol.DocumentURI(uri.File(path)), position)
-		}
-		a.documents.mu.Unlock()
+		err := a.documents.Do(a.inputCtx, path, text, func() error {
+			var requestErr error
+			locations, requestErr = a.languageServer.Definition(a.inputCtx, protocol.DocumentURI(uri.File(path)), position)
+			return requestErr
+		})
 		_ = a.terminal.queueUpdate(a.inputCtx, func() {
-			if navigation != a.navigationRevision || revision != a.documentRevision || a.activeEditor != component || a.presenter.IsActive() {
+			if navigation != a.navigationRevision || revision != a.documentRevision() || a.activeEditor != component || a.presenter.IsActive() {
 				return
 			}
 			if err != nil {

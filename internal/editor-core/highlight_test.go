@@ -7,10 +7,10 @@ import (
 
 	"github.com/rivo/uniseg"
 
-	"gide/internal/ui/theme"
+	"gide/internal/syntax"
 )
 
-func tokenAtOffset(result HighlightResult, source string, offset int) theme.Token {
+func tokenAtOffset(result HighlightResult, source string, offset int) syntax.Token {
 	row := strings.Count(source[:offset], "\n")
 	lineStart := strings.LastIndex(source[:offset], "\n") + 1
 	text := source[lineStart:]
@@ -35,27 +35,27 @@ func TestHighlighterLanguages(t *testing.T) {
 		name     string
 		language Language
 		source   string
-		tokens   map[string]theme.Token
+		tokens   map[string]syntax.Token
 	}{
 		{
 			name: "java", language: LanguageJava,
 			source: "@Override\nclass Demo { String s = \"x\"; // note\nboolean ok = true; }",
-			tokens: map[string]theme.Token{"Override": theme.Annotation, "class": theme.Keyword, "\"x\"": theme.String, "note": theme.Comment, "true": theme.Keyword},
+			tokens: map[string]syntax.Token{"Override": syntax.Annotation, "class": syntax.Keyword, "\"x\"": syntax.String, "note": syntax.Comment, "true": syntax.Keyword},
 		},
 		{
 			name: "yaml", language: LanguageYAML,
 			source: "# note\nname: \"demo\"\nenabled: true\ncount: 2",
-			tokens: map[string]theme.Token{"note": theme.Comment, "\"demo\"": theme.String, "true": theme.Keyword, "2": theme.String},
+			tokens: map[string]syntax.Token{"note": syntax.Comment, "\"demo\"": syntax.String, "true": syntax.Keyword, "2": syntax.String},
 		},
 		{
 			name: "properties", language: LanguageProperties,
 			source: "# note\napp.name=demo\napp.message=hello",
-			tokens: map[string]theme.Token{"note": theme.Comment, "app.name": theme.Keyword, "hello": theme.String},
+			tokens: map[string]syntax.Token{"note": syntax.Comment, "app.name": syntax.Keyword, "hello": syntax.String},
 		},
 		{
 			name: "xml", language: LanguageXML,
 			source: "<!-- note --><root attr=\"value\"><child/></root>",
-			tokens: map[string]theme.Token{"note": theme.Comment, "root": theme.Keyword, "attr": theme.Annotation, "\"value\"": theme.String},
+			tokens: map[string]syntax.Token{"note": syntax.Comment, "root": syntax.Keyword, "attr": syntax.Annotation, "\"value\"": syntax.String},
 		},
 	}
 	for _, test := range tests {
@@ -99,7 +99,7 @@ func TestHighlighterIncrementalLineInsertion(t *testing.T) {
 	}
 	for _, text := range []string{"\"i\"", "\"a\"", "\"b\""} {
 		offset := strings.Index(updated, text)
-		if got := tokenAtOffset(result, updated, offset); got != theme.String {
+		if got := tokenAtOffset(result, updated, offset); got != syntax.String {
 			t.Errorf("token for %q after insertion = %q", text, got)
 		}
 	}

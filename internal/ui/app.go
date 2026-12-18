@@ -7,13 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
-	"go.lsp.dev/protocol"
 
 	"gide/internal/build"
+	"gide/internal/core/session"
 	"gide/internal/event"
 	"gide/internal/spring"
 	"gide/internal/ui/console"
@@ -23,57 +22,6 @@ import (
 	"gide/internal/ui/statusbar"
 	"gide/internal/ui/theme"
 )
-
-type App interface {
-	Run(context.Context) error
-	Close(context.Context) error
-}
-
-// remoteReconnectTimeout bounds one reconnection attempt (P3-3).
-const remoteReconnectTimeout = 15 * time.Second
-
-// RemoteSession is the reconnectable remote session handle (P3-3). It is
-// implemented structurally by remote.Session so the ui package never
-// imports the remote package (both sides avoid an import cycle).
-type RemoteSession interface {
-	// Reconnect spawns a fresh gide-server and swaps it in behind the
-	// existing adapters.
-	Reconnect(ctx context.Context) error
-	// Disconnected fires when the server exits without a clean shutdown.
-	Disconnected() <-chan struct{}
-}
-
-// PluginCommand is one contributed plugin command (P4-2, ADR-0011).
-type PluginCommand struct {
-	ID     string
-	Title  string
-	Detail string
-	Plugin string
-}
-
-// PluginCommands supplies the live plugin contribution set and executes
-// commands. Implemented by pluginruntime.Runtime; the ui package only
-// depends on this interface so no import cycle forms.
-type PluginCommands interface {
-	Commands() []PluginCommand
-	Execute(ctx context.Context, commandID string) (string, error)
-}
-
-// WithRemoteSession injects the reconnectable remote session (P3-3);
-// nil keeps local mode untouched.
-func WithRemoteSession(session RemoteSession) Option {
-	return func(ide *IDE) {
-		ide.remoteSession = session
-	}
-}
-
-// WithPluginCommands injects the process-external plugin runtime (P4-2);
-// nil disables plugin commands.
-func WithPluginCommands(commands PluginCommands) Option {
-	return func(ide *IDE) {
-		ide.pluginCommands = commands
-	}
-}
 
 type IDE struct {
 	runMu        sync.Mutex
@@ -96,20 +44,20 @@ type IDE struct {
 	statusState  statusbar.Status
 	treeVisible  bool
 
-	languageServer     LanguageServer
-	fileSource         FileSource
-	remoteSession      RemoteSession
-	pluginCommands     PluginCommands
-	files              editorui.FileAccess
-	workers            sync.WaitGroup
-	cancel             context.CancelFunc
-	editorDiagnostics  []editorui.Diagnostic
-	buildDiagnostics   map[string][]editorui.Diagnostic
-	serverDiagnostics  []protocol.Diagnostic
-	serverDocumentPath string
-	documentRevision   uint64
-	serverRevision     uint64
-	documents          documentSync
+	languageServer   LanguageServer
+	fileSource       FileSource
+	remoteSession    RemoteSession
+	pluginCommands   PluginCommands
+	files            editorui.FileAccess
+	workers          sync.WaitGroup
+	cancel           context.CancelFunc
+	buildDiagnostics map[string][]editorui.Diagnostic
+	// revisions owns the document revision counter *and* the diagnostic batch
+	// cache, because they answer the same question ("does this result still
+	// describe the text I have now?"). Keeping them in one place is what stops the
+	// two adapters from disagreeing about staleness.
+	revisions          session.Revisions
+	documents          *session.Documents
 	navigationRevision uint64
 
 	gitOptions   gitOptions
@@ -189,9 +137,10 @@ func newIDE(projectName string, bus *event.Bus, application *tview.Application, 
 		ide.statusState.Notice = fmt.Sprintf("Configuration defaults loaded: %v", ide.settingsOptions.err)
 	}
 	if ide.languageServer != nil {
-		ide.documents.server = ide.languageServer
+		ide.documents = session.NewDocuments(ide.languageServer)
 		ide.statusState.LSP = activationLabel(ide.languageServer.ActivationState())
 	} else {
+		ide.documents = session.NewDocuments(nil)
 		ide.statusState.LSP = "Java off"
 	}
 	ide.setEditor(ide.newEditor())
@@ -604,21 +553,20 @@ func (a *IDE) setEditor(component *editorui.Component) {
 }
 
 func (a *IDE) resetDocumentDiagnostics() {
-	a.documentRevision++
-	a.editorDiagnostics = nil
-	a.serverDiagnostics = nil
-	a.serverDocumentPath = ""
-	a.serverRevision = 0
+	a.revisions.Bump()
 }
 
 func (a *IDE) invalidateDocumentDiagnostics(path string) {
-	a.documentRevision++
-	a.editorDiagnostics = nil
-	if path != a.serverDocumentPath {
-		a.serverDiagnostics = nil
-		a.serverDocumentPath = ""
-	}
-	a.serverRevision = a.documentRevision
+	a.revisions.Invalidate(path)
+}
+
+// documentRevision is the adapter's read of the counter the headless core owns
+// (ADR-0014 stage 2.3). It stayed an accessor rather than being inlined because
+// five call sites in navigation.go compare against it to decide whether a pending
+// completion/definition result is still fresh; the *rules* (when the counter
+// advances, what it invalidates) are the core's, so the two adapters cannot drift.
+func (a *IDE) documentRevision() uint64 {
+	return a.revisions.Revision()
 }
 
 func (a *IDE) windowTitle(name string, dirty bool) string {

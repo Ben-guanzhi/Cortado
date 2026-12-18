@@ -13,6 +13,7 @@ import (
 	"go.lsp.dev/protocol"
 	"go.lsp.dev/uri"
 
+	"gide/internal/core/session"
 	"gide/internal/event"
 	"gide/internal/lsp"
 	editorui "gide/internal/ui/editor"
@@ -295,7 +296,9 @@ func (s *fakeLanguageServer) setDiagnostics(document protocol.DocumentURI, diagn
 var _ LanguageServer = (*fakeLanguageServer)(nil)
 
 func TestLanguageServerPollIntervalIsBounded(t *testing.T) {
-	if languageServerPollInterval <= 0 || languageServerPollInterval > time.Second {
-		t.Fatalf("poll interval = %v", languageServerPollInterval)
+	// The interval belongs to the core now (ADR-0014 stage 2.3): both adapters
+	// sample at the same rate, so "which one is right" has no answer.
+	if session.PollInterval <= 0 || session.PollInterval > time.Second {
+		t.Fatalf("poll interval = %v", session.PollInterval)
 	}
 }

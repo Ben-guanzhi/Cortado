@@ -3,7 +3,6 @@ package editor
 import (
 	"context"
 	"errors"
-	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -11,28 +10,27 @@ import (
 
 	"github.com/rivo/uniseg"
 
+	core "gide/internal/editor-core"
 	"gide/internal/event"
 	"gide/internal/ui/theme"
 )
 
-type Position struct {
-	Line   int
-	Column int
-}
-
-type Severity uint8
-
-const (
-	SeverityError Severity = iota + 1
-	SeverityWarning
+// The renderer-neutral vocabulary lives in internal/editor-core (package
+// core) so the headless core and both adapters share one definition
+// (ADR-0014). These aliases keep every existing call site unchanged.
+type (
+	Position        = core.Position
+	Severity        = core.Severity
+	Diagnostic      = core.Diagnostic
+	FileInfo        = core.FileInfo
+	FileAccess      = core.FileAccess
+	LocalFileAccess = core.LocalFileAccess
 )
 
-type Diagnostic struct {
-	Line     int
-	Column   int
-	Severity Severity
-	Message  string
-}
+const (
+	SeverityError   = core.SeverityError
+	SeverityWarning = core.SeverityWarning
+)
 
 type Editor interface {
 	Open(ctx context.Context, path string) error
@@ -46,44 +44,6 @@ type Editor interface {
 type Updater func(func()) error
 
 type Option func(*Component)
-
-// FileAccess abstracts editor file I/O. The local implementation hits the
-// disk; the remote implementation proxies through remote.file.*
-// (internal/remote.NewFileAccess) so one editor serves both modes.
-type FileAccess interface {
-	Read(ctx context.Context, path string) ([]byte, error)
-	Write(ctx context.Context, path string, content []byte) error
-	Stat(ctx context.Context, path string) (FileInfo, error)
-}
-
-// FileInfo is the subset of os.FileInfo the editor needs.
-type FileInfo struct {
-	Exists bool
-	IsDir  bool
-	Size   int64
-}
-
-// LocalFileAccess is the default FileAccess (direct disk access).
-type LocalFileAccess struct{}
-
-// Read returns file contents for local mode.
-func (LocalFileAccess) Read(ctx context.Context, path string) ([]byte, error) {
-	return os.ReadFile(path)
-}
-
-// Write persists file contents for local mode.
-func (LocalFileAccess) Write(ctx context.Context, path string, content []byte) error {
-	return os.WriteFile(path, content, 0o644)
-}
-
-// Stat reports file metadata for local mode.
-func (LocalFileAccess) Stat(ctx context.Context, path string) (FileInfo, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return FileInfo{Exists: false}, nil
-	}
-	return FileInfo{Exists: true, IsDir: info.IsDir(), Size: info.Size()}, nil
-}
 
 func WithBus(bus *event.Bus) Option {
 	return func(component *Component) { component.bus = bus }
@@ -302,6 +262,17 @@ func (c *Component) SetDiagnostics(diagnostics []Diagnostic) {
 	c.diagnostics = append(c.diagnostics[:0], diagnostics...)
 	c.mu.Unlock()
 	c.notifyDiagnostic()
+}
+
+// Diagnostics returns the merged batch the gutter is painting (ADR-0014 stage
+// 2.3). The adapter no longer keeps its own copy — the core merges and the
+// component owns the result — so a test that asserts on "what the user would see
+// squiggled" reads it from here instead of from a duplicate field that could go
+// stale.
+func (c *Component) Diagnostics() []Diagnostic {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return append([]Diagnostic(nil), c.diagnostics...)
 }
 
 func (c *Component) DiscardChanges() {

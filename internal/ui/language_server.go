@@ -3,56 +3,57 @@ package ui
 import (
 	"context"
 	"errors"
-	"reflect"
-	"strings"
 	"time"
 
 	"go.lsp.dev/protocol"
-	"go.lsp.dev/uri"
 
+	"gide/internal/core/session"
 	"gide/internal/lsp"
 	"gide/internal/ui/editor"
 	"gide/internal/ui/modal"
 )
 
-const languageServerPollInterval = 200 * time.Millisecond
-
-type LanguageServer interface {
-	Activate(context.Context) error
-	ActivationState() lsp.ActivationState
-	ActivationError() error
-	DidOpen(context.Context, lsp.Document) error
-	DidChangeContent(context.Context, protocol.DocumentURI, int32, []lsp.ContentChange) error
-	DidClose(context.Context, protocol.DocumentURI) error
-	Completion(context.Context, protocol.DocumentURI, protocol.Position) (protocol.CompletionList, error)
-	Definition(context.Context, protocol.DocumentURI, protocol.Position) ([]protocol.Location, error)
-	WorkspaceSymbols(context.Context, string) ([]protocol.SymbolInformation, error)
-	Diagnostics(protocol.DocumentURI) []protocol.Diagnostic
-	Close(context.Context) error
+// languagePoller adapts the IDE to the *staleness rules* the headless core owns
+// (ADR-0014 stage 2.3): the adapter still owns the editor (it knows which document
+// is active), but "is this result still about the text I have now?" is answered by
+// one implementation both adapters share.
+type languagePoller struct {
+	ide *IDE
 }
 
-type Option func(*IDE)
-
-func WithLanguageServer(server LanguageServer) Option {
-	return func(ide *IDE) { ide.languageServer = server }
+func (p languagePoller) Sync(ctx context.Context, path, text string) error {
+	if p.ide.documents == nil {
+		return nil
+	}
+	return p.ide.documents.Sync(ctx, path, text)
 }
 
-// WithProjectRoot records the opened project directory for the Search
-// Everywhere file index.
-func WithProjectRoot(root string) Option {
-	return func(ide *IDE) { ide.projectRoot = root }
+// Active reports the active document as seen on the UI goroutine. It is used for
+// the *decision*: the poll takes a snapshot here, asks the server, re-reads, and
+// hands both to session.PollStale.
+func (p languagePoller) Active() session.Snapshot {
+	path := p.ide.activeEditor.Path()
+	if path == "" {
+		return session.Snapshot{}
+	}
+	return session.Snapshot{
+		Path:     path,
+		Text:     p.ide.activeEditor.Text(),
+		Revision: p.ide.revisions.Revision(),
+	}
+}
+
+func (p languagePoller) Accept(path string, revision uint64, diagnostics []protocol.Diagnostic) bool {
+	return p.ide.revisions.Cache().Accept(path, revision, diagnostics)
 }
 
 func (a *IDE) activateLanguageServer(ctx context.Context) {
-	err := a.languageServer.Activate(ctx)
-	if err == nil && a.languageServer.ActivationState() == lsp.Failed {
-		err = a.languageServer.ActivationError()
-	}
-	if err == nil || ctx.Err() != nil || errors.Is(err, context.Canceled) {
+	result, err := session.Activate(ctx, a.languageServer)
+	if err == nil || errors.Is(err, context.Canceled) {
 		return
 	}
 	_ = a.terminal.queueUpdate(ctx, func() {
-		a.applyLSPState(lsp.Failed)
+		a.applyLSPState(result.State)
 		a.setNotice(err)
 		if a.presenter.IsActive() {
 			return
@@ -66,8 +67,9 @@ func (a *IDE) activateLanguageServer(ctx context.Context) {
 }
 
 func (a *IDE) pollLanguageServer(ctx context.Context) {
-	ticker := time.NewTicker(languageServerPollInterval)
+	ticker := time.NewTicker(session.PollInterval)
 	defer ticker.Stop()
+	poller := languagePoller{ide: a}
 	for {
 		select {
 		case <-ctx.Done():
@@ -79,31 +81,32 @@ func (a *IDE) pollLanguageServer(ctx context.Context) {
 					return
 				}
 			}
-			var path string
-			var revision uint64
+			// Take the snapshot on the UI thread: the TUI has a single-threaded view,
+			// so Path/Text/Revision must be read together. Everything below compares
+			// against that snapshot, which is how an edit or a document switch during
+			// the request drops the batch (the rules live in session.PollStale).
+			var snapshot session.Snapshot
 			if err := a.terminal.queueUpdate(ctx, func() {
-				path = a.activeEditor.Path()
-				revision = a.documentRevision
+				snapshot = poller.Active()
 			}); err != nil {
 				return
 			}
 			var diagnostics []protocol.Diagnostic
-			if path != "" {
-				diagnostics = a.languageServer.Diagnostics(protocol.DocumentURI(uri.File(path)))
+			if snapshot.Path != "" {
+				diagnostics = a.languageServer.Diagnostics(session.DocumentURI(snapshot.Path))
 			}
-			_ = a.terminal.queueUpdate(ctx, func() {
+			if err := a.terminal.queueUpdate(ctx, func() {
 				a.applyLSPState(state)
-				if path == "" || path != a.activeEditor.Path() || revision != a.documentRevision {
+				if session.PollStale(snapshot, poller.Active()) || len(diagnostics) == 0 {
 					return
 				}
-				if path == a.serverDocumentPath && revision == a.serverRevision && reflect.DeepEqual(a.serverDiagnostics, diagnostics) {
+				if !poller.Accept(snapshot.Path, snapshot.Revision, diagnostics) {
 					return
 				}
-				a.serverDocumentPath = path
-				a.serverRevision = revision
-				a.serverDiagnostics = diagnostics
-				a.refreshEditorDiagnostics(path)
-			})
+				a.refreshEditorDiagnostics(snapshot.Path)
+			}); err != nil {
+				return
+			}
 		}
 	}
 }
@@ -113,66 +116,16 @@ func (a *IDE) applyLSPState(state lsp.ActivationState) {
 	a.status.SetStatus(a.statusState)
 }
 
+// activationLabel is the adapter's local name for the shared wording (ADR-0014
+// stage 2.3): the rules live in internal/core/session so the GUI renders exactly
+// the same status text.
 func activationLabel(state lsp.ActivationState) string {
-	switch state {
-	case lsp.NotChecked:
-		return "Not checked"
-	case lsp.CheckingJava:
-		return "Checking Java"
-	case lsp.Starting:
-		return "Starting"
-	case lsp.Importing:
-		return "Importing workspace"
-	case lsp.ActivatingSpring:
-		return "Activating Spring"
-	case lsp.Ready:
-		return "Ready"
-	case lsp.Failed:
-		return "Failed"
-	default:
-		return "Not checked"
-	}
+	return session.ActivationLabel(state)
 }
 
+// convertDiagnostics is the adapter's local name for the shared translation
+// (ADR-0014): the rules live in internal/core/session so the GUI adapter
+// renders exactly the same positions and severities.
 func convertDiagnostics(diagnostics []protocol.Diagnostic, text string) []editor.Diagnostic {
-	result := make([]editor.Diagnostic, 0, len(diagnostics))
-	for _, diagnostic := range diagnostics {
-		severity := editor.SeverityWarning
-		switch diagnostic.Severity {
-		case protocol.DiagnosticSeverityError:
-			severity = editor.SeverityError
-		case protocol.DiagnosticSeverityWarning, protocol.DiagnosticSeverityInformation, protocol.DiagnosticSeverityHint:
-			severity = editor.SeverityWarning
-		}
-		result = append(result, editor.Diagnostic{
-			Line:     int(diagnostic.Range.Start.Line) + 1,
-			Column:   utf16ColumnToCharacter(text, int(diagnostic.Range.Start.Line), int(diagnostic.Range.Start.Character)) + 1,
-			Severity: severity,
-			Message:  diagnostic.Message,
-		})
-	}
-	return result
-}
-
-func utf16ColumnToCharacter(text string, line, column int) int {
-	if line < 0 || column < 0 {
-		return 0
-	}
-	lines := strings.Split(text, "\n")
-	if line >= len(lines) {
-		return 0
-	}
-	units := 0
-	character := 0
-	for _, value := range lines[line] {
-		if units >= column {
-			break
-		}
-		units++
-		if value > 0xffff {
-			units++
-		}
-		character++
-	}
-	return character
+	return session.ConvertDiagnostics(diagnostics, text)
 }

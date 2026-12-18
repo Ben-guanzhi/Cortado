@@ -1,0 +1,14 @@
+{
+  "theme": "IDEA",
+  "themeColors": {
+    "keyword": "#123456"
+  },
+  "recentProjects": [
+    "/legacy/one"
+  ],
+  "keymap": {
+    "Save": "Ctrl+S"
+  },
+  "runConfigs": {},
+  "firstRunComplete": true
+}

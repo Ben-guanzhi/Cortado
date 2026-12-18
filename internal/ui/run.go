@@ -20,18 +20,6 @@ type runOptions struct {
 	symbols     spring.SymbolSource
 }
 
-func WithRunner(runner spring.Runner, configs spring.ConfigStore, projectPath string) Option {
-	return func(ide *IDE) {
-		ide.runOptions.runner = runner
-		ide.runOptions.configStore = configs
-		ide.runOptions.projectPath = projectPath
-	}
-}
-
-func WithRunSymbolSource(source spring.SymbolSource) Option {
-	return func(ide *IDE) { ide.runOptions.symbols = source }
-}
-
 type languageServerSymbols struct{ server LanguageServer }
 
 func (s languageServerSymbols) WorkspaceSymbols(ctx context.Context, query string) ([]spring.WorkspaceSymbol, error) {

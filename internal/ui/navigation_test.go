@@ -77,26 +77,10 @@ func TestDocumentSyncOpensChangesAndCloses(t *testing.T) {
 	}
 }
 
-func TestDocumentSyncDropsStaleUpdates(t *testing.T) {
-	server := &fakeLanguageServer{opened: make(chan lsp.Document, 1)}
-	sync := &documentSync{server: server, generation: 2}
-	path := filepath.Join(t.TempDir(), "Demo.java")
-	sync.update(context.Background(), path, "stale", 1)
-	select {
-	case document := <-server.opened:
-		t.Fatalf("stale document was opened: %#v", document)
-	default:
-	}
-	sync.update(context.Background(), path, "current", 2)
-	select {
-	case document := <-server.opened:
-		if document.Text != "current" {
-			t.Fatalf("opened text = %q", document.Text)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("current document was not opened")
-	}
-}
+// TestDocumentSyncDropsStaleUpdates used to live here. The adapter no longer
+// owns a generation counter: ADR-0014 moved it into core/session.Documents
+// (pending ticket), and the equivalent guarantee is covered there
+// (internal/core/session/session_test.go, TestDocumentsOpenChangeReopen).
 
 func TestLSPPositionUsesUTF16AndRuneColumns(t *testing.T) {
 	position := lspPosition("a😀b", editorui.Position{Line: 1, Column: 3})

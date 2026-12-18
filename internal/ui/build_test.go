@@ -15,6 +15,7 @@ import (
 	"go.lsp.dev/uri"
 
 	"gide/internal/build"
+	"gide/internal/core/session"
 	"gide/internal/event"
 	"gide/internal/lsp"
 	"gide/internal/spring"
@@ -65,12 +66,12 @@ func TestIDEBuildMergesCompilerAndLanguageServerDiagnostics(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	waitForState(t, ide, func() bool { return len(ide.editorDiagnostics) == 1 })
+	waitForState(t, ide, func() bool { return len(ide.activeEditor.Diagnostics()) == 1 })
 
 	screen.InjectKey(tcell.KeyF9, 0, tcell.ModCtrl)
 	waitForState(t, ide, func() bool { return ide.buildStatus.State == build.BuildSucceeded })
 	waitForState(t, ide, func() bool {
-		return len(ide.editorDiagnostics) == 2 && strings.Contains(ide.buildConsole.Primitive().(*tview.TextView).GetText(false), "Compiling Demo.java")
+		return len(ide.activeEditor.Diagnostics()) == 2 && strings.Contains(ide.buildConsole.Primitive().(*tview.TextView).GetText(false), "Compiling Demo.java")
 	})
 	if ide.statusState.Build != "Success" || ide.statusState.Run != "RUNNING" {
 		t.Fatalf("build and run states = %#v", ide.statusState)
@@ -78,9 +79,10 @@ func TestIDEBuildMergesCompilerAndLanguageServerDiagnostics(t *testing.T) {
 	if strings.Contains(ide.runConsole.Primitive().(*tview.TextView).GetText(false), "Compiling Demo.java") {
 		t.Fatal("build output leaked into the run console")
 	}
-	messages := []string{ide.editorDiagnostics[0].Message, ide.editorDiagnostics[1].Message}
+	merged := ide.activeEditor.Diagnostics()
+	messages := []string{merged[0].Message, merged[1].Message}
 	if !strings.Contains(strings.Join(messages, ","), "compiler error") || !strings.Contains(strings.Join(messages, ","), "language server warning") {
-		t.Fatalf("merged diagnostics = %#v", ide.editorDiagnostics)
+		t.Fatalf("merged diagnostics = %#v", merged)
 	}
 
 	cancel()
@@ -135,9 +137,13 @@ func TestIDEBuildReportsMissingTool(t *testing.T) {
 	}
 }
 
+// TestBuildDiagnosticsAreDeduplicated now exercises the shared implementation:
+// the rule lives in internal/core/session (ADR-0014 stage 2.3) so both adapters
+// dedupe identically. This test stays as the adapter-side proof that the forward
+// is wired, and the core package owns the behavioural fixtures.
 func TestBuildDiagnosticsAreDeduplicated(t *testing.T) {
 	value := editorui.Diagnostic{Line: 2, Column: 1, Severity: editorui.SeverityError, Message: "error"}
-	if got := mergeDiagnostics([]editorui.Diagnostic{value, value}); len(got) != 1 {
+	if got := session.MergeDiagnostics([]editorui.Diagnostic{value, value}); len(got) != 1 {
 		t.Fatalf("merged diagnostics = %#v", got)
 	}
 }
