@@ -10,6 +10,7 @@ import (
 
 	"github.com/rivo/uniseg"
 
+	"gide/internal/core/session"
 	core "gide/internal/editor-core"
 	"gide/internal/event"
 	"gide/internal/ui/theme"
@@ -53,15 +54,21 @@ func WithUpdater(updater Updater) Option {
 	return func(component *Component) { component.updater = updater }
 }
 
-// WithFileAccess overrides editor file I/O (remote mode injects a proxy).
-func WithFileAccess(access FileAccess) Option {
-	return func(component *Component) { component.files = access }
+// WithBuffer injects the session's document. The IDE passes Host.Buffer() so the
+// tview TextArea is a *view* of the shared text instead of a second copy; without
+// it a standalone component builds its own buffer.
+func WithBuffer(buffer *session.Buffer) Option {
+	return func(component *Component) { component.doc = buffer }
 }
 
 var (
-	ErrNoFile         = errors.New("no file is open")
-	ErrUnsavedChanges = errors.New("file has unsaved changes")
-	ErrEditorClosed   = errors.New("editor is closed")
+	// The document-level errors are the core's: a GUI gets the same values from
+	// Host.OpenDocument/SaveDocument, so the two adapters cannot drift.
+	ErrNoFile         = session.ErrNoFile
+	ErrUnsavedChanges = session.ErrUnsavedChanges
+	// ErrEditorClosed is the view's own lifecycle error: closing is the widget's
+	// concern, not the document's, and a closed component must refuse every write.
+	ErrEditorClosed = errors.New("editor is closed")
 )
 
 type Component struct {
@@ -70,10 +77,7 @@ type Component struct {
 	mu               sync.RWMutex
 	bus              *event.Bus
 	updater          Updater
-	files            FileAccess
-	path             string
-	savedText        string
-	dirty            bool
+	doc              *session.Buffer
 	diagnostics      []Diagnostic
 	cursor           Position
 	closed           bool
@@ -93,11 +97,13 @@ type Component struct {
 
 func New(options ...Option) *Component {
 	component := &Component{
-		files:   LocalFileAccess{},
 		updater: func(update func()) error { update(); return nil },
 	}
 	for _, option := range options {
 		option(component)
+	}
+	if component.doc == nil {
+		component.doc = session.NewBuffer(nil)
 	}
 	component.view = newEditorView(component)
 	return component
@@ -108,30 +114,22 @@ func (c *Component) Open(ctx context.Context, path string) error {
 		return err
 	}
 	c.mu.RLock()
-	closed, dirty := c.closed, c.dirty
+	closed, doc := c.closed, c.doc
 	c.mu.RUnlock()
 	if closed {
 		return ErrEditorClosed
 	}
-	if dirty {
-		return ErrUnsavedChanges
-	}
-	files := c.files
-	content, err := files.Read(ctx, path)
+	// The buffer refuses to discard unsaved edits and reads through the injected
+	// FileAccess, so the component only has to paint the result.
+	ref, err := doc.Open(ctx, path)
 	if err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
+	text := doc.Text()
 	c.view.loading = true
-	c.view.area.SetText(string(content), false)
+	c.view.area.SetText(text, false)
 	c.view.loading = false
 	c.mu.Lock()
-	c.path = path
-	c.savedText = string(content)
-	c.dirty = false
 	c.diagnostics = nil
 	c.highlightLines = nil
 	c.cursor = Position{Line: 1, Column: 1}
@@ -141,9 +139,9 @@ func (c *Component) Open(ctx context.Context, path string) error {
 		c.onCursor(c.cursor)
 	}
 	c.notifyDiagnostic()
-	c.scheduleHighlight(string(content))
+	c.scheduleHighlight(text)
 	if c.onOpened != nil {
-		c.onOpened(path)
+		c.onOpened(ref.Path)
 	}
 	return nil
 }
@@ -153,27 +151,18 @@ func (c *Component) Save(ctx context.Context) error {
 		return err
 	}
 	c.mu.RLock()
-	path, closed := c.path, c.closed
+	closed, doc, bus := c.closed, c.doc, c.bus
 	c.mu.RUnlock()
 	if closed {
 		return ErrEditorClosed
 	}
-	if path == "" {
-		return ErrNoFile
-	}
-	files := c.files
-	text := c.view.area.GetText()
-	if err := files.Write(ctx, path, []byte(text)); err != nil {
+	// The widget is the input path: push its text into the shared document before
+	// persisting, so the file always receives what the user sees.
+	doc.SetText(c.view.area.GetText())
+	if err := doc.Save(ctx); err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	c.mu.Lock()
-	c.savedText = text
-	c.dirty = false
-	bus := c.bus
-	c.mu.Unlock()
+	path := doc.Path()
 	c.notifyChanged(false)
 	c.notifyTitle()
 	if bus != nil {
@@ -194,15 +183,20 @@ func (c *Component) Close(ctx context.Context) error {
 	}
 	worker := c.worker
 	c.worker = nil
+	doc := c.doc
 	c.mu.Unlock()
 	worker.Stop()
+	// Closing the tab must not leave a dirty document in the session, or the next
+	// component (same Host.Buffer()) would refuse to open a file.
+	doc.Reset()
 	return ctx.Err()
 }
 
 func (c *Component) IsDirty() bool {
 	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.dirty
+	doc := c.doc
+	c.mu.RUnlock()
+	return doc.Dirty()
 }
 
 func (c *Component) CursorPosition() Position {
@@ -213,8 +207,9 @@ func (c *Component) CursorPosition() Position {
 
 func (c *Component) Path() string {
 	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.path
+	doc := c.doc
+	c.mu.RUnlock()
+	return doc.Path()
 }
 
 func (c *Component) SetTheme(colors theme.Theme) {
@@ -277,14 +272,12 @@ func (c *Component) Diagnostics() []Diagnostic {
 
 func (c *Component) DiscardChanges() {
 	c.mu.RLock()
-	savedText := c.savedText
+	doc := c.doc
 	c.mu.RUnlock()
+	savedText := doc.Revert()
 	c.view.loading = true
 	c.view.area.SetText(savedText, false)
 	c.view.loading = false
-	c.mu.Lock()
-	c.dirty = false
-	c.mu.Unlock()
 	c.notifyChanged(false)
 	c.notifyTitle()
 	c.scheduleHighlight(savedText)
@@ -434,10 +427,10 @@ func textOffset(text string, position Position) (int, bool) {
 
 func (c *Component) textChanged() {
 	text := c.view.area.GetText()
-	c.mu.Lock()
-	c.dirty = text != c.savedText
-	dirty := c.dirty
-	c.mu.Unlock()
+	c.mu.RLock()
+	doc := c.doc
+	c.mu.RUnlock()
+	dirty := doc.SetText(text)
 	c.notifyChanged(dirty)
 	c.notifyTitle()
 	c.scheduleHighlight(text)
@@ -476,7 +469,7 @@ func (c *Component) scheduleHighlight(text string) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	c.highlightCancel = cancel
-	path := c.path
+	path := c.doc.Path()
 	worker := c.worker
 	if worker == nil {
 		worker = startHighlightWorker(c.applyHighlight)
@@ -537,9 +530,9 @@ func (c *Component) notifyTitle() {
 		return
 	}
 	c.mu.RLock()
-	path, dirty := c.path, c.dirty
+	doc := c.doc
 	c.mu.RUnlock()
-	c.onTitle(path, dirty)
+	c.onTitle(doc.Path(), doc.Dirty())
 }
 
 func (c *Component) notifyDiagnostic() {

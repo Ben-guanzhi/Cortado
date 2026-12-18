@@ -57,6 +57,7 @@ type IDE struct {
 	// describe the text I have now?"). Keeping them in one place is what stops the
 	// two adapters from disagreeing about staleness.
 	revisions          session.Revisions
+	host               *session.Host
 	documents          *session.Documents
 	navigationRevision uint64
 
@@ -136,6 +137,10 @@ func newIDE(projectName string, bus *event.Bus, application *tview.Application, 
 	if ide.settingsOptions.err != nil {
 		ide.statusState.Notice = fmt.Sprintf("Configuration defaults loaded: %v", ide.settingsOptions.err)
 	}
+	// The session owns the document text from here on (ADR-0015 G3): the editor
+	// component is a view of the host's buffer, so Open/Save/Discard go through the
+	// headless core exactly as a GUI would.
+	ide.host = session.NewHost(ide.projectRoot, session.HostOptions{Files: ide.files})
 	if ide.languageServer != nil {
 		ide.documents = session.NewDocuments(ide.languageServer)
 		ide.statusState.LSP = activationLabel(ide.languageServer.ActivationState())
@@ -502,8 +507,8 @@ func (a *IDE) newEditor() *editorui.Component {
 			return a.terminal.queueUpdate(context.Background(), update)
 		}),
 	}
-	if a.files != nil {
-		options = append(options, editorui.WithFileAccess(a.files))
+	if a.host != nil {
+		options = append(options, editorui.WithBuffer(a.host.Buffer()))
 	}
 	component := editorui.New(options...)
 	component.SetPlaceholder(fmt.Sprintf("Welcome to %s\n\nCtrl+S  Save\nCtrl+F  Search and replace\nCtrl+W  Close\nCtrl+G  Git commit\nCtrl+P  Push / Ctrl+Shift+P  Pull\nCtrl+Shift+B  Switch branch\nCtrl+H  Git history\nCtrl+F9  Build / Ctrl+Shift+F9  Resolve dependencies\nCtrl+R  Run / Ctrl+C  Stop\nCtrl+L  Clear console\nCtrl+N  New Spring Boot project\nF10  Cycle theme\nCtrl+O  Recent projects\nCtrl+E  Search everywhere", a.projectName))
@@ -615,6 +620,8 @@ func (a *IDE) closeEditor() {
 	a.presenter.Close()
 	a.syncDocument(nil)
 	a.navigationRevision++
+	// Component.Close resets the shared buffer, so the replacement component opens
+	// with an empty document instead of the last tab's dirty text.
 	a.activeEditor.Close(context.Background())
 	a.setEditor(a.newEditor())
 	a.statusState.Line = 1

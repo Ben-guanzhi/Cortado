@@ -146,7 +146,7 @@ GUI 每帧调 `Source.Frame() viewmodel.Frame`，事件只用于 `op.InvalidateC
 | G1a | viewmodel V1–V6 + 夹具；event payload 表；lint 规则 9/10；`Source` 收成单个 `Frame()` | G0 | 已落地 |
 | G1b | P1 `ThemeChanged` + P3 `ProjectOpened` 中立化（含 TUI 侧转换） | G1a + **2.3 收尾** | **已落地**（2026-12-18，见下） |
 | G2 | `core/session` 补 `Host` 骨架（`Start/Close/State`），先只接管项目文件集 | G1a + 2.3 收尾 | **已落地**（2026-12-18，见下） |
-| G3 | `Host.Window/OpenDocument/SaveDocument` 从 `ui/editor` 下沉；P2 诊断投影 | G2 | 待做 |
+| G3 | `Host.Window/OpenDocument/SaveDocument` 从 `ui/editor` 下沉；P2 诊断投影 | G2 | **已落地**（2026-12-18，见下） |
 | G4 | GUI 接 `sessionSource`，删除 `demoSource` 生产路径 | G3 | 待做 |
 | G5 | 双适配器一致性 golden + 关闭顺序 race 测试 | G4 | 待做 |
 
@@ -227,6 +227,43 @@ cd gui && GOWORK=off go vet ./... && GOWORK=off go test -count=1 ./... && GOWORK
 
 **G2 回滚**：删 `core/session/host.go` 与 `tree.go`（含两个 `_test.go`）即可，
 无调用方依赖它们 —— G2 是纯新增，TUI 与 GUI 都还没接。
+
+### G3 执行记录（2026-12-18）
+
+文档面下沉到 `core/session`，TUI 侧只做「注入 + 转发」，`internal/ui` 的**视图层
+零重构**：
+
+| 文件 | 内容 |
+|---|---|
+| `core/session/buffer.go`（新） | `Buffer` / `NewBuffer(files)`：`Open`/`Save`/`SetText`/`Text`/`Path`/`Language`/`Dirty`/`Ref`/`Revert`/`Reset`/`Window(first, rows)`；`ErrNoFile` / `ErrUnsavedChanges`。行切分按 text 缓存（一次编辑付一次 `strings.Split`，不是每帧），`Window` 只在越界/零行时返回空 `Lines` 且保留 `Path`/`Total`；CRLF 仅在投影时去掉 `\r`，磁盘文本不改 |
+| `core/session/projection.go`（新） | `ViewDiagnostics(root, uri, diagnostics, text)` + `RelativePath`：P2 投影，保留 LSP 四级 severity（editor-core 的 `Diagnostic` 只有 error/warning），UTF-16 列经 `CharacterColumn` 换算；root 外的路径保留绝对 slash 形式而不是折叠成 `../` |
+| `core/session/host.go` | `HostOptions.Files`（nil = 本地盘，remote 注入代理）；`Buffer`/`OpenDocument`/`SaveDocument`/`CloseDocument`/`SetDocumentText`/`Window`/`Document`/`Diagnostics`；路径比较统一 `Clean` + `EqualFold`（Windows） |
+| `ui/editor/editor.go` | `WithBuffer(*session.Buffer)` 注入宿主缓冲（未注入时自建本地缓冲，供独立单测）；组件自带的 `WithFileAccess` 删除（I/O 归 buffer，remote 的访问走 `ui.WithFileAccess` → `HostOptions.Files`）；`path`/`savedText`/`dirty` 三个字段删除，全部读 `Buffer`；`ErrNoFile`/`ErrUnsavedChanges` 变为 `session` 的**别名**（同一错误值），`ErrEditorClosed` 留在视图层（组件生命周期，不是文档状态） |
+| `ui/app.go` | `IDE.host = session.NewHost(projectRoot, HostOptions{Files: files})`；`newEditor` 注入 `host.Buffer()`（remote 的 `ui.WithFileAccess` 改为喂 `HostOptions.Files`） |
+
+三个刻意取舍：
+
+1. **`Host.Frame()` 仍未实现**，尽管 G2 记录说它「留到 G3」。G3 的 `Host` 只拥有
+   `Project`/`Tree`/`Document`；`Frame` 的 `Theme`/`Status`/`Layout`/`Git` 分别归
+   配置、状态栏、视图与 git 轮询（G4/G5 才接线）。现在给 `Frame` 填一半字段就是把
+   G2 明确拒绝的「占位值」补回去，GUI 会画一个空状态栏。**结论：`Frame` 随 G4 的
+   `sessionSource` 一起落地**，届时由适配器提供 theme/status 并合并 `Host` 拥有的
+   四个字段；冻结名不变。
+2. **TUI 组件直接持有 `Host.Buffer()`，不经过 `Host` 的方法。** 组件需要每帧读
+   `Text`/`Dirty`/`Path`，走 `Host` 只是多一层转发；真正要钉的是「一个文档、一份
+   文本」，注入同一个 `*Buffer` 就满足。`Host.OpenDocument` 等方法服务 GUI 与测试，
+   两者操作的是同一个对象，不存在第二份状态。
+3. **`Component.Close` 重置 buffer，而不是 `Host.CloseDocument` 独占关闭语义。**
+   标签关闭与进程关闭是两件事：`Ctrl+W` 后 `newEditor` 复用同一个 `Host.Buffer()`，
+   若不清空，新建组件会继承上一个文件的脏标记并拒绝 `Open`。
+
+**验证（全部实跑）**：`./scripts/lint-boundary.sh` ok；`GOWORK=off go vet ./...` clean；
+`GOWORK=off go build ./...` clean；`go test -count=1 ./internal/core/session ./internal/ui/...
+./cmd/gide` 全绿（含新增 buffer/host/projection 夹具）。
+
+**G3 回滚**：删 `buffer.go`/`projection.go` 与对应 `_test.go`，`ui/editor/editor.go` 恢复
+`path`/`savedText`/`dirty` 三字段与 3 个错误值，`ui/app.go` 去掉 `host` 字段与注入
+（`newEditor` 恢复 `WithFileAccess`）。回滚后行为与 G2 一致：组件自己读写磁盘。
 
 ## 被否方案
 

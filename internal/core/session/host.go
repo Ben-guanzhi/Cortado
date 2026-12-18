@@ -5,10 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
+	"go.lsp.dev/protocol"
+
 	"gide/internal/core/project"
+	core "gide/internal/editor-core"
 	"gide/internal/viewmodel"
 )
 
@@ -80,6 +84,10 @@ type Host struct {
 
 	// source supplies the file set. Swapped in tests; production uses the disk.
 	source project.Source
+	// buffer is the single open document (G3). It starts empty and is driven by
+	// OpenDocument/SaveDocument; the TUI injects it into its editor component so
+	// the widget and the session share one text.
+	buffer *Buffer
 	// closeFn runs the shutdown work Close waits for. Empty in G2 because there is
 	// nothing to shut down yet; G3 fills it in (didClose, LSP process, WaitGroup).
 	closeFn func(context.Context) error
@@ -98,6 +106,9 @@ type Host struct {
 type HostOptions struct {
 	// Source overrides the file-set source. Nil means project.NewLocalSource(root).
 	Source project.Source
+	// Files overrides document I/O. Nil means local disk; remote mode injects its
+	// file proxy so OpenDocument/SaveDocument go through the remote server.
+	Files core.FileAccess
 	// CloseWork runs during Close, before the timeout is applied. It is where G3
 	// hangs didClose / process shutdown / WaitGroup waits.
 	CloseWork func(context.Context) error
@@ -116,6 +127,7 @@ func NewHost(root string, options HostOptions) *Host {
 		source:  options.Source,
 		closeFn: options.CloseWork,
 		done:    make(chan struct{}),
+		buffer:  NewBuffer(options.Files),
 	}
 }
 
@@ -348,6 +360,109 @@ func (h *Host) Refresh(ctx context.Context) error {
 	h.tree = BuildTree(root, files)
 	h.mu.Unlock()
 	return nil
+}
+
+// Buffer is the open document. The TUI injects it into its editor component
+// (ADR-0015 G3) so the widget is a view of this text rather than a second copy;
+// the GUI reaches the same document through OpenDocument/Window.
+func (h *Host) Buffer() *Buffer {
+	if h == nil {
+		return nil
+	}
+	return h.buffer
+}
+
+// OpenDocument reads path into the session buffer and reports its identity. It
+// is the G3 replacement for the adapter doing the read itself.
+//
+// The path is compared in cleaned form because the TUI hands out the path from a
+// tree row (slash-separated) while the component may hold a native one.
+func (h *Host) OpenDocument(ctx context.Context, path string) (viewmodel.DocumentRef, error) {
+	if h == nil || h.buffer == nil {
+		return viewmodel.DocumentRef{}, errors.New("session: nil host")
+	}
+	return h.buffer.Open(ctx, path)
+}
+
+// SaveDocument writes the open document. A non-empty path must be the open one;
+// the session has one document, so "save as" is not silently accepted as a
+// second buffer. The check lives here so both adapters get the same answer.
+func (h *Host) SaveDocument(ctx context.Context, path string) error {
+	if h == nil || h.buffer == nil {
+		return errors.New("session: nil host")
+	}
+	if path != "" && !samePath(h.buffer.Path(), path) {
+		return fmt.Errorf("session: %s is not the open document", path)
+	}
+	return h.buffer.Save(ctx)
+}
+
+// CloseDocument forgets the document without saving it. An empty path closes
+// whatever is open, which is what the TUI's close-editor action needs.
+func (h *Host) CloseDocument(ctx context.Context, path string) error {
+	if h == nil || h.buffer == nil {
+		return errors.New("session: nil host")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if path != "" && !samePath(h.buffer.Path(), path) {
+		return fmt.Errorf("session: %s is not the open document", path)
+	}
+	h.buffer.Reset()
+	return nil
+}
+
+// SetDocumentText is the renderer -> session direction: the widget changed, so
+// the shared text changes with it. A renderer that forgets this call would let
+// the next Save persist stale text, which is why the TUI component calls it from
+// its single change path.
+func (h *Host) SetDocumentText(text string) bool {
+	if h == nil || h.buffer == nil {
+		return false
+	}
+	return h.buffer.SetText(text)
+}
+
+// Window projects the open document into [first, first+rows). A path that is not
+// the open document yields the zero Document: a stale window must never paint.
+func (h *Host) Window(path string, first, rows int) viewmodel.Document {
+	if h == nil || h.buffer == nil {
+		return viewmodel.Document{}
+	}
+	if path != "" && !samePath(h.buffer.Path(), path) {
+		return viewmodel.Document{}
+	}
+	return h.buffer.Window(first, rows)
+}
+
+// Document is the open document's identity, the value an adapter publishes or
+// compares without asking for text.
+func (h *Host) Document() viewmodel.DocumentRef {
+	if h == nil || h.buffer == nil {
+		return viewmodel.DocumentRef{}
+	}
+	return h.buffer.Ref()
+}
+
+// Diagnostics projects one server batch for the open document (P2). A batch that
+// belongs to another document is still projected (with that document's path), so
+// a renderer showing markers for a file it is not editing does not lose them.
+func (h *Host) Diagnostics(uri protocol.DocumentURI, diagnostics []protocol.Diagnostic) []viewmodel.Diagnostic {
+	text := ""
+	if h != nil && h.buffer != nil && samePath(h.buffer.Path(), uri.Filename()) {
+		text = h.buffer.Text()
+	}
+	return ViewDiagnostics(h.Root(), uri, diagnostics, text)
+}
+
+// samePath compares two paths the way the adapters do: cleaned, case-folded on
+// Windows, native separators.
+func samePath(a, b string) bool {
+	if a == "" || b == "" {
+		return a == b
+	}
+	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
 }
 
 // absRoot resolves the root for display. An empty root stays empty, because
