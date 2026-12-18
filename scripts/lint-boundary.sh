@@ -88,7 +88,7 @@ done < <(grep -rn 'os\.\(Open\|Create\|WriteFile\|ReadDirNames\?\|MkdirAll\|Remo
 while IFS= read -r line; do
   report "gui reads files outside main.go font loading: $line"
 done < <(grep -rn 'os\.ReadFile' gui --include='*.go' \
-  | grep -v '_test.go:' | grep -v '^gui/main.go:' || true)
+  | grep -v '_test.go:' | grep -vE '^gui[\\/]main\.go:' || true)
 
 # Rule 9: viewmodel must not *depend on* a renderer, the LSP protocol or a
 # colour. Rule 7 catches imports; this catches the forms that could become real
