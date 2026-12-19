@@ -17,7 +17,10 @@
 #   7. internal/viewmodel is the renderer-neutral contract: stdlib only.
 #   8. gui/ holds no business logic (proposal §4-B1): no service packages, no
 #      file/process/network I/O. os.ReadFile is allowed in main.go (font
-#      loading) and os.Exit in main.go/view.go (window teardown) only.
+#      loading) and os.Exit in main.go/view.go (window teardown) only. The one
+#      exception is the git status read in gui/git.go (G6): the GUI shells out
+#      to the repository's own CLI instead of linking internal/git, so the
+#      session poller stays the single owner of the working-tree facts.
 #   9. internal/viewmodel mentions no renderer, no LSP protocol type and no
 #      colours even in a comment or a string literal — rule 7 only sees imports.
 #  10. the session facade is named Host (proposal §8-3): Core/Session/Workspace
@@ -77,14 +80,19 @@ done < <(grep -rn '"gioui.org/\|"github.com/\|gide/internal/' internal/viewmodel
 # pull LSP/git/build into the window process, and file/process/network calls
 # would make the adapter a second source of truth. Tests are exempt: they build
 # fake sources on purpose.
+#
+# G6 exemption: gui/git.go is the single allowed process spawn. The GUI must not
+# link internal/git (that would pull the service package into the window
+# process), so it shells out to the repository's own CLI for the one read the
+# session poller needs. Nothing else in gui/ is exempt.
 while IFS= read -r line; do
   report "gui imports a service package: $line"
 done < <(grep -rnE '"gide/internal/(lsp|git|spring|build|config|remote|remoteproto|remoteserver|plugin)["/]|"os/exec"|"net"|"net/(http|rpc|url)"' gui --include='*.go' \
-  | grep -v '_test.go:' || true)
+  | grep -v '_test.go:' | grep -vE '^gui[\\/]git\.go:' || true)
 while IFS= read -r line; do
   report "gui performs file or process I/O: $line"
 done < <(grep -rn 'os\.\(Open\|Create\|WriteFile\|ReadDirNames\?\|MkdirAll\|Remove\|Stat\|OpenFile\)\|filepath\.Walk\|exec\.Command' gui --include='*.go' \
-  | grep -v '_test.go:' || true)
+  | grep -v '_test.go:' | grep -vE '^gui[\\/]git\.go:' || true)
 while IFS= read -r line; do
   report "gui reads files outside main.go font loading: $line"
 done < <(grep -rn 'os\.ReadFile' gui --include='*.go' \

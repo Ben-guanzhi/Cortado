@@ -107,6 +107,11 @@ type Host struct {
 	// closeFn runs the shutdown work Close waits for. Empty in G2 because there is
 	// nothing to shut down yet; G3 fills it in (didClose, LSP process, WaitGroup).
 	closeFn func(context.Context) error
+	// git polls the working-tree status for both adapters (G6). Nil when the
+	// project is not a repository or the git module is off; every read path then
+	// reports the zero GitStatus, which is the honest "nothing known yet".
+	git         *GitPoller
+	gitInterval time.Duration
 
 	// cancel stops anything started with the session's own context.
 	cancel context.CancelFunc
@@ -125,6 +130,19 @@ type HostOptions struct {
 	// Files overrides document I/O. Nil means local disk; remote mode injects its
 	// file proxy so OpenDocument/SaveDocument go through the remote server.
 	Files core.FileAccess
+	// Git is the working-tree status source (G6). Nil means the project is not a
+	// repository (or the git module is off): the Host then reports the zero
+	// GitStatus everywhere and never polls. An adapter that wants git passes the
+	// service the TUI also uses, so one poller serves both front ends.
+	Git GitStatusSource
+	// GitInterval overrides the status poll interval. Zero means
+	// DefaultGitPollInterval.
+	GitInterval time.Duration
+	// GitRepoPath overrides the directory the status poller reads. Empty means
+	// the Host root; an adapter whose service watches a different path (the TUI's
+	// git service can point at a worktree or a remote mirror) says so here, so
+	// there is exactly one entry point that can hand the poller a service.
+	GitRepoPath string
 	// CloseWork runs during Close, before the timeout is applied. It is where G3
 	// hangs didClose / process shutdown / WaitGroup waits.
 	CloseWork func(context.Context) error
@@ -137,13 +155,19 @@ type HostOptions struct {
 // "gide with no project open" looks like. A root that cannot be read is *not* an
 // error here — Start reports it, because construction should not fail on I/O.
 func NewHost(root string, options HostOptions) *Host {
+	repoPath := root
+	if options.GitRepoPath != "" {
+		repoPath = options.GitRepoPath
+	}
 	return &Host{
-		state:   HostOpening,
-		root:    root,
-		source:  options.Source,
-		closeFn: options.CloseWork,
-		done:    make(chan struct{}),
-		buffer:  NewBuffer(options.Files),
+		state:       HostOpening,
+		root:        root,
+		source:      options.Source,
+		closeFn:     options.CloseWork,
+		git:         NewGitPoller(options.Git, repoPath),
+		gitInterval: options.GitInterval,
+		done:        make(chan struct{}),
+		buffer:      NewBuffer(options.Files),
 	}
 }
 
@@ -205,7 +229,17 @@ func (h *Host) Start(ctx context.Context) error {
 	if h.state == HostOpening {
 		h.state = HostReady
 	}
+	git, gitInterval := h.git, h.gitInterval
 	h.mu.Unlock()
+	// The git poller gets the session context, so Close cancels it; the first
+	// RefreshGit runs here so the first frame after Start already has facts.
+	//
+	// The poller is inert without a source, so a non-repository project starts no
+	// goroutine at all (the goroutine discipline: every goroutine has an exit path,
+	// and this one never exists).
+	if git != nil {
+		git.StartGit(sessionCtx, gitInterval)
+	}
 	return nil
 }
 
@@ -302,6 +336,21 @@ func (h *Host) runWork(bound, session context.Context, work func(context.Context
 		}
 		return fmt.Errorf("%w after %s", ErrCloseTimeout, CloseTimeout)
 	}
+}
+
+// GitIntervalOr returns the configured git poll interval, or fallback when none
+// was set. It is a Host method because the fallback belongs to the session, not
+// to whichever adapter happens to call Start.
+func (h *Host) GitIntervalOr(fallback time.Duration) time.Duration {
+	if h == nil {
+		return fallback
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.gitInterval <= 0 {
+		return fallback
+	}
+	return h.gitInterval
 }
 
 // State reports the lifecycle phase. It never blocks on I/O.
@@ -544,6 +593,72 @@ func (h *Host) Diagnostics(uri protocol.DocumentURI, diagnostics []protocol.Diag
 		text = h.buffer.Text()
 	}
 	return ViewDiagnostics(h.Root(), uri, diagnostics, text)
+}
+
+// GitStatus is the newest working-tree snapshot. The zero value is returned when
+// no git source was configured or no poll has succeeded yet; it is the honest
+// "nothing known yet", not an error.
+func (h *Host) GitStatus() viewmodel.GitStatus {
+	if h == nil {
+		return viewmodel.GitStatus{}
+	}
+	return h.git.GitStatus()
+}
+
+// GitRevision counts successful status polls. Adapters cache their projected
+// rows and rebuild only when this changes, mirroring Revision for the file set.
+func (h *Host) GitRevision() uint64 {
+	if h == nil {
+		return 0
+	}
+	return h.git.GitStatusRevision()
+}
+
+// GitErr is the last status failure, nil after a successful poll.
+func (h *Host) GitErr() error {
+	if h == nil {
+		return nil
+	}
+	return h.git.GitErr()
+}
+
+// GitChanged is closed once per successful poll that changed the snapshot.
+func (h *Host) GitChanged() <-chan struct{} {
+	if h == nil {
+		return nil
+	}
+	return h.git.GitChanged()
+}
+
+// RefreshGit reads the status once. It is the hook an operation uses to pull the
+// new facts in right after a commit/push/pull, and what a "reload git state"
+// action calls. A failed read keeps the previous snapshot.
+func (h *Host) RefreshGit(ctx context.Context) error {
+	if h == nil {
+		return nil
+	}
+	return h.git.RefreshGit(ctx)
+}
+
+// StartGitPoller starts the status poll loop on an adapter-owned context. Start
+// already starts it for a Host that was started through Start; this is the entry
+// point for an adapter that owns its own event loop (the TUI) and never calls
+// Start. It returns an error only when the host is nil or already closed.
+func (h *Host) StartGitPoller(ctx context.Context) error {
+	if h == nil {
+		return errors.New("session: nil host")
+	}
+	h.mu.RLock()
+	state, git, interval := h.state, h.git, h.gitInterval
+	h.mu.RUnlock()
+	if state == HostClosed || state == HostClosing {
+		return fmt.Errorf("session: StartGitPoller in state %s", state)
+	}
+	if git == nil {
+		return nil
+	}
+	git.StartGit(ctx, interval)
+	return nil
 }
 
 // samePath compares two paths the way the adapters do: cleaned, case-folded on

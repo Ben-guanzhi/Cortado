@@ -343,6 +343,54 @@ golden 与两组 race 测试。**行为上只有一个用户可见变化**：状
 会恢复 panic，见测试注释），`statusState.Dirty` 与 `Status.Dirty` 删除、渲染恢复
 `Modified`，`Branch` 初值恢复 `"-"`。
 
+### G6 执行记录（2026-12-19）
+
+「服务所有权下沉」的第一步：工作区状态的**读**侧（git 状态轮询）从 TUI 适配器
+下沉到 `internal/core/session`。一个轮询器、一个工作区事实的所有者、两个适配器
+共享同一份投影。写侧（commit/push/pull/stash/checkout 与错误 UX）留在适配器：
+那是交互，不是状态。
+
+| 文件 | 内容 |
+|---|---|
+| `internal/core/session/gitsync.go`（新） | `GitPoller`：`RefreshGit`（单次读，失败保留旧快照）、`GitStatus`（最新投影，零值 = 「尚无可知」）、`GitStatusRevision`、`GitErr`、`GitChanged`（每次成功轮询关闭一次的水平信号）、`StartGit`（无服务即惰性，非仓库项目零 goroutine）。`RepositoryStatus`/`FileChange` 是 session 自己的类型，镜像 `internal/git` 的字段而不 import 它——lint 规则 8 让 GUI 不得链接服务包，轮询器因此可被任何能读状态的东西喂（TUI 的 `git.Service`、GUI 的 `git status` shell-out、测试假件）。Kind 拼写即契约（`session.ChangeKindLabel`），投影是拷贝不是映射 |
+| `internal/core/session/host.go` | `HostOptions.Git`/`GitInterval`/`GitRepoPath`；`Host.GitStatus/GitRevision/GitErr/GitChanged/RefreshGit/StartGitPoller`。`Start` 用会话 ctx 起轮询（Close 即取消）并先跑一次 `RefreshGit`，首帧即有事实；`StartGitPoller` 是给自持事件循环、从不调 `Start` 的适配器（TUI）的入口。`GitRepoPath` 空 = Host root，适配器的服务指向别处（worktree/远端镜像）时在此声明，「把服务交给轮询器」只有一个入口 |
+| `internal/ui/git.go` | `pollGit` 删除：状态读交给 Host 轮询器。`startGitPolling` 先同步读一次（与旧 `pollGit` 首 tick 前同步读同一契约，测试与首帧不再竞态轮询 goroutine），再起 `mirrorGitStatus`（在 `GitChanged` 上醒来，把快照经 `queueUpdate` 拷到 UI 线程）。`refreshGit`/`hostGitStatus` 走 Host；无 Host 时回退适配器服务，旧调用点不破。`gitStatusAdapter`/`adaptFileChanges`/`changeKindLabel` 在 session 类型与 `git.Service` 之间翻译 |
+| `internal/ui/app.go` | `NewHost` 传入 `Git: gitStatusAdapter{...}`、`GitInterval`、`GitRepoPath: gitOptions.path`（`WithGitService` 先于建 Host 应用） |
+| `gui/git.go`（新） | `gitLocalSource`：GUI 的只读工作区门。lint 规则 8 不让 `internal/git` 进 `gui/`，所以 shell out 到**同一个** git 二进制（`git status --porcelain=1 --branch`，10s 超时，卡死的仓库不钉住轮询 goroutine）；`.git` 探测（目录或文件 = worktree/submodule）失败即返回 nil，Host 报零 `GitStatus` 且不起轮询。`parsePorcelainStatus`/`parseBranchLine`/`porcelainKind` 把输出变成 `session.RepositoryStatus` |
+| `gui/session.go` | `newSessionSource` 传 `Git: newGitStatusSource(root)`；`Frame()` 填 `Git` 与 `Status` 的 git 字段（分支、ahead/behind、modified） |
+| `scripts/lint-boundary.sh` | 规则 8 加唯一豁免 `gui/git.go`（GUI 只此一次进程 spawn，且是仓库自己的 CLI 而非服务包）；豁免锚点用 `[\\/]`（git-bash 下反斜杠路径） |
+
+三个刻意取舍：
+
+1. **读下沉、写留下。** 轮询器只读状态；commit/push/stash 及其错误 UX 留在适配器，
+   因为那是交互。TUI 的模态流已经接好，搬它没有收益只有风险。
+   **启动竞态修正（2026-12-19）**：`startGitPolling` 在 `terminal.Run` 置
+   `running=true` **之前**就同步首读并发布首个状态事件，而事件消费者与镜像
+   都把 `queueUpdate` 的任何错误当致命错误直接 `return`——首事件若赶在
+   `running` 翻转前到达，`errUINotRunning` 会让这两个 goroutine **整个会话**
+   永久退出，git 状态从此冻结（表现为 `waitForState` 2s 超时、race 下偶发）。
+   修正：新增 `terminal.queueUpdateWhenRunning`，对「尚未启动」重试、仅
+   context 取消或 `closing` 才放弃；镜像与事件消费者改用它。竞态修复前
+   `TestGitCommitHistoryBranchAndRemoteWorkflow` race 下必红，修复后
+   `-race` 连跑全绿。
+2. **session 自己的状态类型，不 import `internal/git`。** `RepositoryStatus` 镜像
+   字段而非引用类型：GUI 不得链接服务包（规则 8），而轮询器依赖 session 类型就
+   可被任何源喂。事件总线仍说 `git.RepositoryStatus`，所以 `gitStatusFromProjection`
+   在边界处换回 git 形状——换形发生在适配器，不发生在核心。
+3. **首次读同步。** 旧 `pollGit` 在第一个 tick 前同步读一次；`StartGitPoller` 若把
+   首读留给轮询 goroutine，`Run` 后立刻断言 git 事实的调用方（含三个既有测试）会
+   竞态 2s 超时。`startGitPolling` 恢复同步首读，轮询 goroutine 只负责后续。
+
+**验证（全部实跑）**：`./scripts/lint-boundary.sh` ok；`GOWORK=off go vet ./...` /
+`go build ./...` clean；`GOWORK=off go test -count=1 ./...` 全绿；
+`TestGitConflictStatusAndStageResolved` 连跑 5 次全绿（同步首读修复竞态前 2/5 红）；
+`cd gui && GOWORK=off go vet ./... && go test -count=1 ./... && go build` ok。
+
+**G6 回滚**：删 `gitsync.go` 与 `gui/git.go`；`HostOptions` 去 `Git/GitInterval/GitRepoPath`、
+`Host` 去 git 五方法；`internal/ui/git.go` 恢复 `pollGit`（适配器自轮询）；`gui/session.go`
+去 `Git` 注入；lint 规则 8 去 `gui/git.go` 豁免。回滚后 TUI 行为与 G5 一致，GUI 状态栏
+git 字段回到空。
+
 ## 被否方案
 
 | 方案 | 否决原因 |
@@ -367,13 +415,13 @@ golden 与两组 race 测试。**行为上只有一个用户可见变化**：状
   规则 10（会话门面必须叫 `Host`）。三条都做过正负验证。
 - **`make check-gui`** 单独存在且**不入 `check` 依赖**：GUI 需要 CGO 与 GL 头，
   无工具链的机器仍须能跑 `make check`（这正是 `gui/` 是嵌套模块的原因）。
-- **G0–G5 全部落地**（2026-12-19）。**剩余待做（G5b）**：状态事实仍有两处并存
-  （`viewmodel.Status` 与 `ui/statusbar.Status`，字段名已对齐、来源仍各自计算），
-  `Frame.Status.LSP/Branch` 在 GUI 侧仍为空（无 git 轮询、无 LSP），
-  `Frame.Diagnostics` 未接、GUI 仍只读。这些都需要新的阶段（服务所有权下沉），
-  不在 G5 范围。
-- **已知代价**：状态字段两处并存（`viewmodel.Status` 与 `ui/statusbar.Status`）在
-  G5b 之前是事实上的双轨；`Frame.Git` 与 `Status` 的 git 字段是**有意重复**
+- **G0–G6 全部落地**（2026-12-19）。G6 之后 GUI 的 `Frame.Git`/`Status` git 字段
+  来自 session 轮询器（与 TUI 同一份事实）。**剩余待做（服务所有权下沉的后续）**：
+  状态事实仍有两处并存（`viewmodel.Status` 与 `ui/statusbar.Status`，字段名已对齐、
+  来源仍各自计算）；LSP 进程与诊断的轮询/发布仍在适配器（`ui/language_server.go`），
+  `Frame.Diagnostics` 未接、GUI 仍只读。这些需要各自的阶段，不在 G6 范围。
+- **已知代价**：状态字段两处并存（`viewmodel.Status` 与 `ui/statusbar.Status`）是
+  事实上的双轨；`Frame.Git` 与 `Status` 的 git 字段是**有意重复**
   （树打标记要文件列表，状态栏要计数，分两次读会让两者在一帧内不一致）。
 
 ## 回滚

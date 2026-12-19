@@ -140,7 +140,16 @@ func newIDE(projectName string, bus *event.Bus, application *tview.Application, 
 	// The session owns the document text from here on (ADR-0015 G3): the editor
 	// component is a view of the host's buffer, so Open/Save/Discard go through the
 	// headless core exactly as a GUI would.
-	ide.host = session.NewHost(ide.projectRoot, session.HostOptions{Files: ide.files})
+	//
+	// G6: the session also owns the working-tree read. WithGitService has already
+	// run (options are applied above), so the same service is handed to the Host
+	// here and startGit only needs to start the poller.
+	ide.host = session.NewHost(ide.projectRoot, session.HostOptions{
+		Files:       ide.files,
+		Git:         gitStatusAdapter{service: ide.gitOptions.service},
+		GitInterval: ide.gitOptions.interval,
+		GitRepoPath: ide.gitOptions.path,
+	})
 	if ide.languageServer != nil {
 		ide.documents = session.NewDocuments(ide.languageServer)
 		ide.statusState.LSP = activationLabel(ide.languageServer.ActivationState())

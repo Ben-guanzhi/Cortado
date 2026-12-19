@@ -40,7 +40,12 @@ type sessionSource struct {
 // together with a usable source: the window still opens on an empty tree with
 // the reason in the status bar, which is the same tolerance Host.Start has.
 func newSessionSource(ctx context.Context, root string) (*sessionSource, error) {
-	host := session.NewHost(root, session.HostOptions{})
+	// G6: the session owns the working-tree facts, so the GUI gets a real branch
+	// and file markers. The git service lives in the parent module; the adapter
+	// only sees the session (lint rule 8 keeps service packages out of gui/), and
+	// a nil source means "not a repository" -- the Host then reports the zero
+	// GitStatus and starts no poll goroutine.
+	host := session.NewHost(root, session.HostOptions{Git: newGitStatusSource(root)})
 	source := &sessionSource{
 		host:   host,
 		ctx:    ctx,
@@ -57,11 +62,16 @@ func (s *sessionSource) Frame() viewmodel.Frame {
 	viewport := s.host.Viewport()
 	document := s.document(viewport.FirstLine, max(viewport.Rows, 1))
 	project := s.host.Project()
+	git := s.host.GitStatus()
 	status := viewmodel.Status{
-		Project: project.Name,
-		Path:    document.Path,
-		Dirty:   document.Dirty,
-		Message: s.message(),
+		Project:  project.Name,
+		Path:     document.Path,
+		Dirty:    document.Dirty,
+		Message:  s.message(),
+		Branch:   git.Branch,
+		Modified: git.Modified,
+		Ahead:    git.Ahead,
+		Behind:   git.Behind,
 	}
 	if document.Total > 0 {
 		// The cursor line is shared scroll state; the column stays 1 until the
@@ -77,6 +87,7 @@ func (s *sessionSource) Frame() viewmodel.Frame {
 		Theme:    s.host.Theme(),
 		Layout:   s.layout,
 		Viewport: viewport,
+		Git:      git,
 	}
 }
 

@@ -10,12 +10,12 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 
+	"gide/internal/core/session"
 	"gide/internal/event"
 	"gide/internal/git"
 	"gide/internal/ui/modal"
+	"gide/internal/viewmodel"
 )
-
-const defaultGitPollInterval = 2 * time.Second
 
 type gitOptions struct {
 	service  git.Service
@@ -32,32 +32,72 @@ func (a *IDE) startGit() {
 	if a.gitOptions.service == nil || a.gitOptions.path == "" {
 		return
 	}
-	interval := a.gitOptions.interval
-	if interval == 0 {
-		interval = defaultGitPollInterval
-	}
-	a.workers.Add(2)
+	// G6: the session owns the status *read*. The IDE wires the same service
+	// into the Host it already owns, so the poll goroutine lives there and the
+	// GUI can read the same facts; the adapter keeps only the event consumer
+	// (writes, modals, tree markers) and the post-operation refresh.
+	a.workers.Add(1)
 	ready := make(chan struct{})
 	go func() {
 		defer a.workers.Done()
 		a.consumeGitEvents(a.inputCtx, ready)
 	}()
 	<-ready
+	a.startGitPolling()
+}
+
+// startGitPolling hands the status read to the session and mirrors the Host's
+// snapshot onto the UI. The first read happens synchronously here so the first
+// frame after Run already has facts (the Host's own Start does the same for the
+// file set); afterwards the Host's poller updates the snapshot and the mirror
+// wakes on GitChanged.
+func (a *IDE) startGitPolling() {
+	if a.host == nil || a.gitOptions.service == nil {
+		return
+	}
+	// The TUI never calls Host.Start (it owns its own event loop), so the
+	// poller is started here on a context that lives as long as the IDE: Close
+	// cancels it through the Host's shutdown work.
+	if err := a.host.StartGitPoller(a.inputCtx); err != nil {
+		a.setGitNoticeNow(err.Error())
+		return
+	}
+	// The first read is synchronous, exactly as the old pollGit did before the
+	// first tick: callers (and tests) may inspect the first frame's git facts
+	// right after Run without waiting for the poll goroutine's first pass.
+	status, err := a.hostGitStatus(a.inputCtx)
+	if err != nil {
+		if a.inputCtx.Err() == nil {
+			a.setGitNoticeNow(err.Error())
+		}
+	} else {
+		_ = a.router.bus.Publish(a.inputCtx, event.Event{Type: event.GitStatusChanged, Payload: status})
+	}
+	a.workers.Add(1)
 	go func() {
 		defer a.workers.Done()
-		a.pollGit(a.inputCtx, interval)
+		a.mirrorGitStatus(a.inputCtx)
 	}()
 }
 
-func (a *IDE) pollGit(ctx context.Context, interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+// mirrorGitStatus wakes on every successful status change and copies the
+// snapshot onto the UI thread. It exits when the session context is cancelled,
+// which Close does; a cancelled mirror is not an error.
+func (a *IDE) mirrorGitStatus(ctx context.Context) {
 	for {
-		a.refreshGit(ctx)
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-a.host.GitChanged():
+		}
+		status := gitStatusFromProjection(a.host.GitStatus())
+		// The mirror starts before terminal.Run flips running, so a plain
+		// queueUpdate would fail once at startup and kill the mirror for the
+		// whole session; queueUpdateWhenRunning retries until the UI is up.
+		if err := a.terminal.queueUpdateWhenRunning(ctx, func() {
+			a.applyGitStatus(ctx, status)
+		}); err != nil {
+			return
 		}
 	}
 }
@@ -83,7 +123,10 @@ func (a *IDE) consumeGitEvents(ctx context.Context, ready chan<- struct{}) {
 			case event.GitStatusChanged:
 				switch payload := notification.Payload.(type) {
 				case git.RepositoryStatus:
-					if err := a.terminal.queueUpdate(ctx, func() { a.applyGitStatus(ctx, payload) }); err != nil {
+					// Same startup race as the mirror: the first status is
+					// published before terminal.Run flips running, and losing
+					// the consumer here would freeze git state for the session.
+					if err := a.terminal.queueUpdateWhenRunning(ctx, func() { a.applyGitStatus(ctx, payload) }); err != nil {
 						return
 					}
 				case statusError:
@@ -100,7 +143,11 @@ func (a *IDE) refreshGit(ctx context.Context) {
 	if a.gitOptions.service == nil {
 		return
 	}
-	status, err := a.gitOptions.service.Status(ctx, a.gitOptions.path)
+	// G6: the read goes through the session's poller so the Host owns the fact
+	// and the GUI sees the same snapshot. A failure is published as a notice
+	// (the Host keeps the previous snapshot), a success as a status event that
+	// the mirror applies on the UI thread.
+	status, err := a.hostGitStatus(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
 			_ = a.router.bus.Publish(ctx, event.Event{Type: event.GitStatusChanged, Payload: statusError{err}})
@@ -110,7 +157,89 @@ func (a *IDE) refreshGit(ctx context.Context) {
 	_ = a.router.bus.Publish(ctx, event.Event{Type: event.GitStatusChanged, Payload: status})
 }
 
+// hostGitStatus reads the status through the Host's poller and returns the
+// session's own projection. Without a Host (no project root) it falls back to
+// the adapter's service so the old call sites keep working.
+func (a *IDE) hostGitStatus(ctx context.Context) (git.RepositoryStatus, error) {
+	if a.host != nil {
+		if err := a.host.RefreshGit(ctx); err != nil {
+			return git.RepositoryStatus{}, err
+		}
+		return gitStatusFromProjection(a.host.GitStatus()), nil
+	}
+	return a.gitOptions.service.Status(ctx, a.gitOptions.path)
+}
+
+// gitStatusFromProjection turns the session's renderer-neutral snapshot back
+// into the git shape the event bus carries, because the remote server and the
+// event contract still speak git.RepositoryStatus.
+func gitStatusFromProjection(status viewmodel.GitStatus) git.RepositoryStatus {
+	result := git.RepositoryStatus{Branch: status.Branch, Ahead: status.Ahead, Behind: status.Behind}
+	for _, change := range status.Changed {
+		result.Files = append(result.Files, git.FileChange{Path: change.Path, Kind: changeKindFromLabel(change.Kind)})
+	}
+	return result
+}
+
+func changeKindFromLabel(kind string) git.ChangeKind {
+	switch kind {
+	case "staged":
+		return git.Staged
+	case "untracked":
+		return git.Untracked
+	case "deleted":
+		return git.Deleted
+	case "conflict":
+		return git.Conflict
+	default:
+		return git.Modified
+	}
+}
+
 type statusError struct{ error }
+
+// gitStatusAdapter translates between the session's own status type and
+// git.Service, so the IDE can hand its git service to the Host without the
+// service package leaking into the session (lint rule 5/8).
+type gitStatusAdapter struct {
+	service git.Service
+}
+
+func (g gitStatusAdapter) Status(ctx context.Context, repoPath string) (session.RepositoryStatus, error) {
+	status, err := g.service.Status(ctx, repoPath)
+	if err != nil {
+		return session.RepositoryStatus{}, err
+	}
+	return session.RepositoryStatus{
+		Branch: status.Branch,
+		Ahead:  status.Ahead,
+		Behind: status.Behind,
+		Files:  adaptFileChanges(status.Files),
+	}, nil
+}
+
+func adaptFileChanges(changes []git.FileChange) []session.FileChange {
+	result := make([]session.FileChange, 0, len(changes))
+	for _, change := range changes {
+		result = append(result, session.FileChange{Path: change.Path, Kind: changeKindLabel(change.Kind)})
+	}
+	return result
+}
+
+func changeKindLabel(kind git.ChangeKind) string {
+	switch kind {
+	case git.Staged:
+		return "staged"
+	case git.Untracked:
+		return "untracked"
+	case git.Deleted:
+		return "deleted"
+	case git.Conflict:
+		return "conflict"
+	default:
+		return "modified"
+	}
+}
 
 func (a *IDE) applyGitStatus(ctx context.Context, status git.RepositoryStatus) {
 	a.statusState.Branch = status.Branch

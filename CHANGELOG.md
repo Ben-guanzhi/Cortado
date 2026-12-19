@@ -7,6 +7,12 @@
 ## [Unreleased]
 
 ### Added
+- 工作区状态读侧下沉到无头核心（ADR-0015 G6）：git 状态轮询从 TUI 适配器移入
+  `internal/core/session`（`GitPoller`：一个轮询器、一份投影、两个适配器共享），
+  `Host.GitStatus/RefreshGit/StartGitPoller/GitChanged` 成为唯一读入口；写侧
+  （commit/push/pull/stash 与错误 UX）留在适配器。TUI 的 `pollGit` 删除，首读
+  保持同步契约；GUI 经 `git status --porcelain` shell-out 接入同一轮询器
+  （lint 规则 8 的唯一 `gui/git.go` 豁免），状态栏分支/ahead/behind/变更数不再是空
 - 双适配器一致性 golden（ADR-0015 G5）：同一项目在 TUI 与 GUI 下逐字段相等
   （路径、语言、总行数、1-based 光标行列、dirty、git 计数）由
   `internal/viewmodel/testdata/adapters-golden.json` 一份夹具断言；诊断投影的
@@ -61,6 +67,13 @@
   读契约的前置，TUI 行为不变
 
 ### Fixed
+- git 状态消费者的启动竞态（ADR-0015 G6）：`startGitPolling` 在 `terminal.Run`
+  置 `running=true` 之前就同步首读并发布首个状态事件，而事件消费者与镜像把
+  `queueUpdate` 的任何错误当致命错误直接退出——首事件赶在 `running` 翻转前到达
+  时 `errUINotRunning` 会让这两个 goroutine 整个会话永久退出，git 状态冻结
+  （`waitForState` 2s 超时、`-race` 下必现）。新增 `terminal.queueUpdateWhenRunning`
+  对「尚未启动」重试、仅 context 取消或 `closing` 才放弃，两个消费者改用它；
+  修复前 `TestGitCommitHistoryBranchAndRemoteWorkflow` `-race` 4/4 红，修复后全绿
 - 高亮 worker 的关闭竞态（P1-3）：`HighlightWorker.Stop` 过去会关闭请求通道，
   与并发 `Request`（编辑回调与关闭路径本就走不同 goroutine）撞上即
   `send on closed channel` panic；现在 worker 只经 context 退出，请求通道不关闭，
