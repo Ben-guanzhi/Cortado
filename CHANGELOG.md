@@ -7,6 +7,15 @@
 ## [Unreleased]
 
 ### Added
+- LSP 诊断所有权下沉到无头核心（ADR-0016 G7）：诊断轮询/缓存/陈旧判定从 TUI 适配器
+  移入 `internal/core/session`（`LSPPoller`：适配器经 `SetCurrentDocument` 推送当前
+  文档，核心轮询器喂 didOpen/didChange、判陈旧、去重并接受批次），`Host` 新增
+  `StartLSPPoller/LSPDiagnostics/LSPDiagnosticsRevision/LSPDiagnosticsChanged/LSPState/
+  LSPActivationState/LSPChanged/SetCurrentDocument/LSPRevisions` 与
+  `HostOptions.LSP/LSPDocuments/LSPRevisions`；TUI 删 `pollLanguageServer`、镜像改读
+  Host 两个水平信号并从当前事实重建（修复单 `select` 吞没另一路信号导致状态标签与
+  波浪线不刷新的 bug）；GUI `Frame.Diagnostics`/`Status.LSP` 接通投影通路（无客户端
+  注入时为诚实零值，将来接客户端渲染层零改动）
 - 工作区状态读侧下沉到无头核心（ADR-0015 G6）：git 状态轮询从 TUI 适配器移入
   `internal/core/session`（`GitPoller`：一个轮询器、一份投影、两个适配器共享），
   `Host.GitStatus/RefreshGit/StartGitPoller/GitChanged` 成为唯一读入口；写侧

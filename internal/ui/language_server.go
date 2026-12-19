@@ -3,7 +3,6 @@ package ui
 import (
 	"context"
 	"errors"
-	"time"
 
 	"go.lsp.dev/protocol"
 
@@ -13,39 +12,11 @@ import (
 	"gide/internal/ui/modal"
 )
 
-// languagePoller adapts the IDE to the *staleness rules* the headless core owns
-// (ADR-0014 stage 2.3): the adapter still owns the editor (it knows which document
-// is active), but "is this result still about the text I have now?" is answered by
-// one implementation both adapters share.
-type languagePoller struct {
-	ide *IDE
-}
-
-func (p languagePoller) Sync(ctx context.Context, path, text string) error {
-	if p.ide.documents == nil {
-		return nil
-	}
-	return p.ide.documents.Sync(ctx, path, text)
-}
-
-// Active reports the active document as seen on the UI goroutine. It is used for
-// the *decision*: the poll takes a snapshot here, asks the server, re-reads, and
-// hands both to session.PollStale.
-func (p languagePoller) Active() session.Snapshot {
-	path := p.ide.activeEditor.Path()
-	if path == "" {
-		return session.Snapshot{}
-	}
-	return session.Snapshot{
-		Path:     path,
-		Text:     p.ide.activeEditor.Text(),
-		Revision: p.ide.revisions.Revision(),
-	}
-}
-
-func (p languagePoller) Accept(path string, revision uint64, diagnostics []protocol.Diagnostic) bool {
-	return p.ide.revisions.Cache().Accept(path, revision, diagnostics)
-}
+// G7 (ADR-0016): the adapter no longer owns a diagnostics poll loop. The Host's
+// LSPPoller drives the server, judges staleness against the snapshot pushed
+// through SetCurrentDocument, and publishes the accepted batch. What stays in the
+// adapter is the *interaction*: activation (with its failure modal) and the status
+// bar / editor paint, mirrored below off the poller's level signals.
 
 func (a *IDE) activateLanguageServer(ctx context.Context) {
 	result, err := session.Activate(ctx, a.languageServer)
@@ -66,47 +37,40 @@ func (a *IDE) activateLanguageServer(ctx context.Context) {
 	})
 }
 
-func (a *IDE) pollLanguageServer(ctx context.Context) {
-	ticker := time.NewTicker(session.PollInterval)
-	defer ticker.Stop()
-	poller := languagePoller{ide: a}
+// mirrorLSP wakes on the Host poller's two level signals and copies the facts
+// onto the UI thread: an activation-state change repaints the status label, and
+// an accepted diagnostics batch repaints the editor's squiggles. It exits when
+// the session context is cancelled, which Run does; a cancelled mirror is not an
+// error.
+//
+// queueUpdateWhenRunning is deliberate: the mirror starts before terminal.Run
+// flips running, and the poller can publish within its first 200ms tick, so a
+// plain queueUpdate would fail once at startup and kill the mirror for the whole
+// session (the same startup race the git mirror solves).
+func (a *IDE) mirrorLSP(ctx context.Context) {
 	for {
+		// Block on either level signal, then rebuild *both* facts from the Host.
+		// The poller publishes state and diagnostics from the same pollOnce, so both
+		// channels can close within one tick. A handler that repaints only the fact
+		// whose channel woke would orphan the other: the loop re-captures a *fresh*
+		// channel pair, the still-pending closed one is gone, and that repaint never
+		// happens -- the exact swallow that left the status label stale and the
+		// squiggles unpainted (ADR-0016 G7). Rebuilding from current facts on every
+		// wake makes the repaint independent of which channel fired, and a signal
+		// that closes during the rebuild is still seen by the next select.
+		stateCh := a.host.LSPChanged()
+		diagCh := a.host.LSPDiagnosticsChanged()
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			state := a.languageServer.ActivationState()
-			if state == lsp.Ready {
-				if err := a.terminal.queueUpdate(ctx, func() { a.syncDocument(a.activeEditor) }); err != nil {
-					return
-				}
-			}
-			// Take the snapshot on the UI thread: the TUI has a single-threaded view,
-			// so Path/Text/Revision must be read together. Everything below compares
-			// against that snapshot, which is how an edit or a document switch during
-			// the request drops the batch (the rules live in session.PollStale).
-			var snapshot session.Snapshot
-			if err := a.terminal.queueUpdate(ctx, func() {
-				snapshot = poller.Active()
-			}); err != nil {
-				return
-			}
-			var diagnostics []protocol.Diagnostic
-			if snapshot.Path != "" {
-				diagnostics = a.languageServer.Diagnostics(session.DocumentURI(snapshot.Path))
-			}
-			if err := a.terminal.queueUpdate(ctx, func() {
-				a.applyLSPState(state)
-				if session.PollStale(snapshot, poller.Active()) || len(diagnostics) == 0 {
-					return
-				}
-				if !poller.Accept(snapshot.Path, snapshot.Revision, diagnostics) {
-					return
-				}
-				a.refreshEditorDiagnostics(snapshot.Path)
-			}); err != nil {
-				return
-			}
+		case <-stateCh:
+		case <-diagCh:
+		}
+		if err := a.terminal.queueUpdateWhenRunning(ctx, func() {
+			a.applyLSPState(a.host.LSPActivationState())
+			a.refreshEditorDiagnostics(a.activeEditor.Path())
+		}); err != nil {
+			return
 		}
 	}
 }

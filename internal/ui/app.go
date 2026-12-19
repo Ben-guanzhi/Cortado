@@ -144,17 +144,23 @@ func newIDE(projectName string, bus *event.Bus, application *tview.Application, 
 	// G6: the session also owns the working-tree read. WithGitService has already
 	// run (options are applied above), so the same service is handed to the Host
 	// here and startGit only needs to start the poller.
+	// G7 (ADR-0016): the Host also owns the diagnostics poller. The TUI injects
+	// the same language server, Documents and Revisions it uses for navigation, so
+	// one poller feeds the server and one cache feeds the build+LSP merge. With no
+	// server the poller is inert and the status reads "Java off".
+	ide.documents = session.NewDocuments(ide.languageServer)
 	ide.host = session.NewHost(ide.projectRoot, session.HostOptions{
-		Files:       ide.files,
-		Git:         gitStatusAdapter{service: ide.gitOptions.service},
-		GitInterval: ide.gitOptions.interval,
-		GitRepoPath: ide.gitOptions.path,
+		Files:        ide.files,
+		Git:          gitStatusAdapter{service: ide.gitOptions.service},
+		GitInterval:  ide.gitOptions.interval,
+		GitRepoPath:  ide.gitOptions.path,
+		LSP:          ide.languageServer,
+		LSPDocuments: ide.documents,
+		LSPRevisions: &ide.revisions,
 	})
 	if ide.languageServer != nil {
-		ide.documents = session.NewDocuments(ide.languageServer)
 		ide.statusState.LSP = activationLabel(ide.languageServer.ActivationState())
 	} else {
-		ide.documents = session.NewDocuments(nil)
 		ide.statusState.LSP = "Java off"
 	}
 	ide.setEditor(ide.newEditor())
@@ -222,6 +228,12 @@ func (a *IDE) Run(ctx context.Context) error {
 	}
 	if a.languageServer != nil && moduleEnabled(a.settingsOptions.config.Modules, "jdtls") {
 		a.applyLSPState(a.languageServer.ActivationState())
+		// G7 (ADR-0016): the diagnostics poll loop is the Host's now. The adapter
+		// starts it on its own event-loop context (the TUI never calls Host.Start),
+		// then mirrors the poller's two level signals onto the UI thread.
+		if err := a.host.StartLSPPoller(actionCtx); err != nil {
+			a.setNotice(err)
+		}
 		a.workers.Add(2)
 		go func() {
 			defer a.workers.Done()
@@ -229,7 +241,7 @@ func (a *IDE) Run(ctx context.Context) error {
 		}()
 		go func() {
 			defer a.workers.Done()
-			a.pollLanguageServer(actionCtx)
+			a.mirrorLSP(actionCtx)
 		}()
 	}
 	if a.settingsOptions.store != nil && !a.settingsOptions.config.FirstRunComplete {
@@ -522,8 +534,13 @@ func (a *IDE) newEditor() *editorui.Component {
 	component := editorui.New(options...)
 	component.SetPlaceholder(fmt.Sprintf("Welcome to %s\n\nCtrl+S  Save\nCtrl+F  Search and replace\nCtrl+W  Close\nCtrl+G  Git commit\nCtrl+P  Push / Ctrl+Shift+P  Pull\nCtrl+Shift+B  Switch branch\nCtrl+H  Git history\nCtrl+F9  Build / Ctrl+Shift+F9  Resolve dependencies\nCtrl+R  Run / Ctrl+C  Stop\nCtrl+L  Clear console\nCtrl+N  New Spring Boot project\nF10  Cycle theme\nCtrl+O  Recent projects\nCtrl+E  Search everywhere", a.projectName))
 	component.SetChangedHandler(func(dirty bool) {
-		a.syncDocument(component)
+		// G7 (ADR-0016): invalidate the shared counter *before* pushing the new
+		// snapshot, so the push stamps the post-invalidate revision. Pushing first
+		// would stamp the old revision onto the new text and let the poller accept
+		// a stale batch (it dedups on the stamped revision).
 		a.invalidateDocumentDiagnostics(component.Path())
+		a.pushCurrentDocument(component)
+		a.syncDocument(component)
 		if dirty {
 			delete(a.buildDiagnostics, filepath.Clean(component.Path()))
 		}
@@ -532,8 +549,12 @@ func (a *IDE) newEditor() *editorui.Component {
 		a.status.SetStatus(a.statusState)
 	})
 	component.SetOpenedHandler(func(path string) {
-		a.syncDocument(component)
+		// Bump first, then push: the open handler must reset the cache before the
+		// snapshot is stamped, or the first poll after opening would be judged
+		// against the pre-open revision (the same reasoning as the changed handler).
 		a.resetDocumentDiagnostics()
+		a.pushCurrentDocument(component)
+		a.syncDocument(component)
 		a.refreshEditorDiagnostics(path)
 	})
 	component.SetTitleHandler(func(path string, dirty bool) {
@@ -560,6 +581,22 @@ func (a *IDE) setEditor(component *editorui.Component) {
 	a.activeEditor = component
 	a.editor = component.Primitive()
 	a.resetDocumentDiagnostics()
+	a.pushCurrentDocument(component)
+}
+
+// pushCurrentDocument tells the Host poller which document the adapter shows now
+// (ADR-0016 G7): the poller only ever compares a batch against this pushed
+// snapshot, never against the editor directly. A nil component is the "no
+// document" push, which makes the poller drop any in-flight batch.
+func (a *IDE) pushCurrentDocument(component *editorui.Component) {
+	if a.host == nil {
+		return
+	}
+	if component == nil {
+		a.host.SetCurrentDocument("", "")
+		return
+	}
+	a.host.SetCurrentDocument(component.Path(), component.Text())
 }
 
 func (a *IDE) resetDocumentDiagnostics() {
@@ -623,6 +660,7 @@ func (a *IDE) requestClose() {
 
 func (a *IDE) closeEditor() {
 	a.presenter.Close()
+	a.pushCurrentDocument(nil)
 	a.syncDocument(nil)
 	a.navigationRevision++
 	// Component.Close resets the shared buffer, so the replacement component opens

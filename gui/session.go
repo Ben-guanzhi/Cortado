@@ -72,6 +72,10 @@ func (s *sessionSource) Frame() viewmodel.Frame {
 		Modified: git.Modified,
 		Ahead:    git.Ahead,
 		Behind:   git.Behind,
+		// G7c: the coarse LSP phase. With no activator injected (the GUI has no
+		// LSP client yet) this reads LSPOff, exactly as before; the field is wired
+		// now so a future client needs no renderer change.
+		LSP: s.host.LSPState(),
 	}
 	if document.Total > 0 {
 		// The cursor line is shared scroll state; the column stays 1 until the
@@ -88,6 +92,10 @@ func (s *sessionSource) Frame() viewmodel.Frame {
 		Layout:   s.layout,
 		Viewport: viewport,
 		Git:      git,
+		// G7c: the accepted diagnostics batch, projected for renderers. Empty
+		// until an LSP client is injected and a batch is accepted, so this is the
+		// honest "nothing known yet" today.
+		Diagnostics: s.host.LSPDiagnostics(),
 	}
 }
 
@@ -109,10 +117,26 @@ func (s *sessionSource) Open(path string) error {
 		return err
 	}
 	s.notice = ""
+	// G7c: tell the session which document is now open so the diagnostics poller
+	// (when an LSP client is injected) judges staleness against it. The GUI has no
+	// edit surface yet, so one push per open is the whole contract.
+	s.pushCurrentDocument()
 	// Reopen at the top, keeping the measured row count: the new file's total
 	// is different, so the old position would be meaningless.
 	s.host.SetViewport(viewmodel.Viewport{Rows: s.host.Viewport().Rows})
 	return nil
+}
+
+// pushCurrentDocument hands the open document's path and text to the session,
+// the push model ADR-0016 G7a established (the core never reaches into the
+// adapter's buffer). It is a no-op with no LSP client injected; when one arrives,
+// the poller reads this snapshot for its staleness check.
+func (s *sessionSource) pushCurrentDocument() {
+	buffer := s.host.Buffer()
+	if buffer == nil {
+		return
+	}
+	s.host.SetCurrentDocument(buffer.Path(), buffer.Text())
 }
 
 // SetViewport writes the adapter's scroll/selection change. The Host clamps and

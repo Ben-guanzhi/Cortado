@@ -34,8 +34,13 @@ import (
 // by a Host (host.lsp) and its zero value is inert.
 //
 // It deliberately does NOT activate: activation is a one-shot interactive action
-// whose failure pops a modal, so it stays in the adapter's startup path. The
-// poller only fetches diagnostics once the server reports Ready.
+// whose failure pops a modal, so it stays in the adapter's startup path.
+//
+// It also deliberately does NOT gate on the activation state: the TUI's
+// long-standing poll loop fetched diagnostics whatever the server reported (only
+// its didOpen/didChange feed was Ready-gated), and a server that publishes a
+// batch while still Importing must have it accepted. Gating here would strand
+// those batches, so the poller mirrors the state but fetches regardless.
 type LSPPoller struct {
 	activator Activator
 	documents *Documents
@@ -190,9 +195,8 @@ func (p *LSPPoller) pollOnce(ctx context.Context) {
 	if changed {
 		p.signalStateChanged()
 	}
-	if state != lsp.Ready {
-		return
-	}
+	// No activation-state gate: see the type comment. The poller fetches whatever
+	// the server currently has, the same contract the TUI's old loop had.
 	taken := p.CurrentDocument()
 	if taken.Path == "" {
 		return
@@ -205,7 +209,8 @@ func (p *LSPPoller) pollOnce(ctx context.Context) {
 	if PollStale(taken, p.CurrentDocument()) || len(raw) == 0 {
 		return
 	}
-	if !p.revisions.Cache().Accept(taken.Path, taken.Revision, raw) {
+	accepted := p.revisions.Cache().Accept(taken.Path, taken.Revision, raw)
+	if !accepted {
 		return
 	}
 	projected := ViewDiagnostics(p.root, DocumentURI(taken.Path), raw, taken.Text)

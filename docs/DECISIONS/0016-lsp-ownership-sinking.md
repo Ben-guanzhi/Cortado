@@ -171,6 +171,26 @@ Host（`SetCurrentDocument`），核心轮询器只读这份推送值做 `PollSt
     切文档）、Ready 前不取、Java off 零 goroutine、nil 安全、Host 接线/幂等/off 诚实。
   - 验证：`go test -race ./internal/core/session/` 全绿；`lint-boundary.sh` ok；`go build ./...` ok。
   - **本步为纯增量**：两个适配器尚未改道（G7b/G7c），既有 TUI/GUI 测试零改动。
-- [ ] G7b TUI 删轮询循环、改读 Host、推送当前文档
-- [ ] G7c GUI 接 `Frame.Diagnostics` / `Status.LSP`
-- [ ] G7d 验证 + 落档（勾掉 ADR-0015「剩余待做」LSP 项）
+- [x] G7b TUI 删轮询循环、改读 Host、推送当前文档（2026-12-19）
+  - 删 `pollLanguageServer` 与 `Run` 里对应的 worker；`activateLanguageServer` 保留
+    （激活 + 模态是交互）。`mirrorLSP` 改读 Host 两个水平信号，**修复水平信号吞没**：
+    状态与诊断在同一 `pollOnce` 内先后发信号，单个 `select` 只消费其一、循环重新捕获
+    新鲜通道对后被吞的一路永远不再触发（状态标签与波浪线双双不刷新的根因）。改为
+    「任一信号唤醒 → 从 Host 当前事实重建两者」，与哪路先唤醒无关。
+  - `syncDocument`/编辑回调改经 `host.SetCurrentDocument` 推送当前文档；`Documents.Sync`
+    改由 Host 轮询器统一喂（避免双 didChange）。`refreshEditorDiagnostics` 的 LSP 半边
+    改读 `host.LSPRevisions().Cache()`，build 半边不动。`revisions` 字段易主到 Host。
+  - 核心轮询器去掉 Ready 门：状态照旧镜像，但取诊断不再以 Ready 为条件（Importing 期间
+    发布的批次也必须被接受，否则搁浅）。`TestLSPPollerWaitsForReady` 改名为
+    `TestLSPPollerFetchesRegardlessOfActivationState` 并钉新契约。
+  - 验证：`go test -race ./internal/ui/ ./internal/core/session/` 全绿。
+- [x] G7c GUI 接 `Frame.Diagnostics` / `Status.LSP`（2026-12-19）
+  - `gui/session.go` `Frame()` 填 `Diagnostics: s.host.LSPDiagnostics()`、`Status.LSP =
+    s.host.LSPState()`；`Open` 后经 `pushCurrentDocument` 把打开文档推给会话。
+  - GUI 无 LSP 客户端注入点（lint 规则 8 禁 `internal/lsp`），故当前 `Diagnostics` 恒空、
+    `Status.LSP == LSPOff`，与现状一致；将来注入客户端渲染层零改动。
+  - 测试 `TestSessionSourceReportsLSPOffWithoutAClient` 钉住该诚实零值契约。
+  - 验证：`cd gui && go test ./...` 全绿、`go build` ok。
+- [x] G7d 验证 + 落档（2026-12-19）
+  - `check`（toolchain + boundary lint + test + vet + build）全绿；`check-gui` 等价
+    （vet + test + build）全绿；`-race` 全绿。ADR-0015「剩余待做」LSP 项已勾掉。

@@ -249,7 +249,8 @@ func (a *IDE) refreshEditorDiagnostics(path string) {
 	}
 	path = filepath.Clean(path)
 	diagnostics := append([]editorui.Diagnostic(nil), a.buildDiagnostics[path]...)
-	if serverPath, serverDiagnostics := a.revisions.Cache().Server(); serverPath == path {
+	serverPath, serverDiagnostics := a.revisions.Cache().Server()
+	if serverPath == path {
 		diagnostics = append(diagnostics, convertDiagnostics(serverDiagnostics, a.activeEditor.Text())...)
 	}
 	merged := session.MergeDiagnostics(diagnostics)

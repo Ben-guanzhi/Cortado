@@ -415,12 +415,13 @@ git 字段回到空。
   规则 10（会话门面必须叫 `Host`）。三条都做过正负验证。
 - **`make check-gui`** 单独存在且**不入 `check` 依赖**：GUI 需要 CGO 与 GL 头，
   无工具链的机器仍须能跑 `make check`（这正是 `gui/` 是嵌套模块的原因）。
-- **G0–G6 全部落地**（2026-12-19）。G6 之后 GUI 的 `Frame.Git`/`Status` git 字段
-  来自 session 轮询器（与 TUI 同一份事实）。**剩余待做（服务所有权下沉的后续）**：
+- **G0–G7 全部落地**（2026-12-19）。G6 之后 GUI 的 `Frame.Git`/`Status` git 字段
+  来自 session 轮询器（与 TUI 同一份事实）。G7（ADR-0016）把 LSP 诊断的轮询/缓存
+  所有权下沉到 `internal/core/session`，GUI 的 `Frame.Diagnostics`/`Status.LSP` 已接通
+  （无客户端注入时为诚实零值）。**剩余待做（服务所有权下沉的后续）**：
   状态事实仍有两处并存（`viewmodel.Status` 与 `ui/statusbar.Status`，字段名已对齐、
-  来源仍各自计算）；LSP 进程与诊断的轮询/发布仍在适配器（`ui/language_server.go`），
-  `Frame.Diagnostics` 未接、GUI 仍只读。这些需要各自的阶段，不在 G6 范围。
-  LSP 下沉已立项为 **ADR-0016（G7，proposed）**；状态双轨收敛另立阶段。
+  来源仍各自计算）；GUI 尚无 LSP 客户端注入点（投影通路已通，接客户端是后续阶段）。
+  状态双轨收敛另立阶段。
 - **已知代价**：状态字段两处并存（`viewmodel.Status` 与 `ui/statusbar.Status`）是
   事实上的双轨；`Frame.Git` 与 `Status` 的 git 字段是**有意重复**
   （树打标记要文件列表，状态栏要计数，分两次读会让两者在一帧内不一致）。

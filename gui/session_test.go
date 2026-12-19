@@ -186,6 +186,28 @@ func TestEnterOnATreeFileOpensItInTheWindow(t *testing.T) {
 	}
 }
 
+// TestSessionSourceReportsLSPOffWithoutAClient pins the G7c projection: with no
+// LSP activator injected (the GUI has no client yet) the frame reports the
+// honest zero -- LSPOff and an empty diagnostics batch -- and still opens files.
+// When a client is injected later, only the injection changes; this contract is
+// what a renderer must keep working across that change.
+func TestSessionSourceReportsLSPOffWithoutAClient(t *testing.T) {
+	source := newTestSession(t)
+	frame := source.Frame()
+	if frame.Status.LSP != viewmodel.LSPOff {
+		t.Fatalf("LSP state = %q, want off with no client", frame.Status.LSP)
+	}
+	if len(frame.Diagnostics) != 0 {
+		t.Fatalf("diagnostics = %+v, want empty with no client", frame.Diagnostics)
+	}
+	if err := source.Open("src/main/App.java"); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if frame := source.Frame(); frame.Status.LSP != viewmodel.LSPOff || len(frame.Diagnostics) != 0 {
+		t.Fatalf("after Open: LSP %q diagnostics %+v", frame.Status.LSP, frame.Diagnostics)
+	}
+}
+
 func TestSessionSourceCloseIsIdempotent(t *testing.T) {
 	source := newTestSession(t)
 	if err := source.Close(context.Background()); err != nil {
