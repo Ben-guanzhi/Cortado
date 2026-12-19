@@ -7,6 +7,12 @@
 ## [Unreleased]
 
 ### Added
+- 状态双轨收敛（ADR-0017 G8）：LSP 阶段展示拼写统一为 `Host.LSPLabel()`（细
+  `ActivationLabel`，无 server 为 "Java off"），`viewmodel.Status` 新增共享展示字段
+  `LSPLabel`，两适配器状态栏不再各显示一套拼写（修掉 TUI "Failed"/GUI "failed"、
+  TUI "Java off"/GUI "off" 的词汇漂移）；TUI 状态栏 git 计数（分支/修改/ahead/behind）
+  改直读 `Host.GitStatus()` 投影，不再经 `git.RepositoryStatus` 往返。GUI 无 LSP
+  客户端时状态栏由 "off" 改为 "Java off"（与 TUI 一致）
 - LSP 诊断所有权下沉到无头核心（ADR-0016 G7）：诊断轮询/缓存/陈旧判定从 TUI 适配器
   移入 `internal/core/session`（`LSPPoller`：适配器经 `SetCurrentDocument` 推送当前
   文档，核心轮询器喂 didOpen/didChange、判陈旧、去重并接受批次），`Host` 新增

@@ -790,6 +790,18 @@ func (h *Host) LSPActivationState() lsp.ActivationState {
 	return h.lsp.LSPState()
 }
 
+// LSPLabel is the one spelling of the language-server phase a status bar shows,
+// shared by both adapters (ADR-0017 G8a). With an activator it is the fine
+// ActivationLabel ("Importing workspace", "Failed", ...); without one -- a
+// project with the Java module off -- it is the shared "Java off" wording. The
+// coarse phase to branch on is LSPState; this is the text to display.
+func (h *Host) LSPLabel() string {
+	if h == nil || h.lsp == nil || h.lsp.activator == nil {
+		return "Java off"
+	}
+	return ActivationLabel(h.lsp.LSPState())
+}
+
 // LSPChanged is closed once per observed activation-state change. An adapter's
 // event mirror watches it to repaint the status label (the TUI after G7b).
 func (h *Host) LSPChanged() <-chan struct{} {

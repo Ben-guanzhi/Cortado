@@ -23,6 +23,11 @@ type Status struct {
 
 	// LSP is the language server phase; LSPOff for a project with no Java.
 	LSP LSPState
+	// LSPLabel is the one spelling of the LSP phase a status bar shows, shared by
+	// both adapters (ADR-0017 G8a): the fine ActivationLabel with an activator,
+	// "Java off" without one. LSP is the coarse phase to branch on; this is the
+	// text to display. Empty means the source has no LSP opinion yet.
+	LSPLabel string
 	// Ahead/Behind count commits against the remote. Zero for no repository.
 	Ahead  int
 	Behind int

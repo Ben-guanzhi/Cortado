@@ -76,6 +76,10 @@ func (s *sessionSource) Frame() viewmodel.Frame {
 		// LSP client yet) this reads LSPOff, exactly as before; the field is wired
 		// now so a future client needs no renderer change.
 		LSP: s.host.LSPState(),
+		// G8a (ADR-0017): the one shared LSP spelling the status bar shows. With no
+		// activator this is "Java off", matching the TUI; a future client needs no
+		// renderer change because both read Host.LSPLabel.
+		LSPLabel: s.host.LSPLabel(),
 	}
 	if document.Total > 0 {
 		// The cursor line is shared scroll state; the column stays 1 until the

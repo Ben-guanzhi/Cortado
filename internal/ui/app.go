@@ -158,11 +158,10 @@ func newIDE(projectName string, bus *event.Bus, application *tview.Application, 
 		LSPDocuments: ide.documents,
 		LSPRevisions: &ide.revisions,
 	})
-	if ide.languageServer != nil {
-		ide.statusState.LSP = activationLabel(ide.languageServer.ActivationState())
-	} else {
-		ide.statusState.LSP = "Java off"
-	}
+	// G8a (ADR-0017): the initial status reads the Host's shared LSP label, the same
+	// spelling applyLSPState and the GUI use, so the first frame never shows a
+	// different LSP phase than the mirror paints moments later.
+	ide.statusState.LSP = ide.host.LSPLabel()
 	ide.setEditor(ide.newEditor())
 	ide.status = statusbar.New()
 	ide.runConsole = console.New(console.DefaultCapacity)

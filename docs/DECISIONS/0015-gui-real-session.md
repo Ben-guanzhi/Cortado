@@ -418,12 +418,13 @@ git 字段回到空。
 - **G0–G7 全部落地**（2026-12-19）。G6 之后 GUI 的 `Frame.Git`/`Status` git 字段
   来自 session 轮询器（与 TUI 同一份事实）。G7（ADR-0016）把 LSP 诊断的轮询/缓存
   所有权下沉到 `internal/core/session`，GUI 的 `Frame.Diagnostics`/`Status.LSP` 已接通
-  （无客户端注入时为诚实零值）。**剩余待做（服务所有权下沉的后续）**：
-  状态事实仍有两处并存（`viewmodel.Status` 与 `ui/statusbar.Status`，字段名已对齐、
-  来源仍各自计算）；GUI 尚无 LSP 客户端注入点（投影通路已通，接客户端是后续阶段）。
-  状态双轨收敛另立阶段。
-- **已知代价**：状态字段两处并存（`viewmodel.Status` 与 `ui/statusbar.Status`）是
-  事实上的双轨；`Frame.Git` 与 `Status` 的 git 字段是**有意重复**
+  （无客户端注入时为诚实零值）。**G8（ADR-0017）已收敛状态双轨**（2026-12-20）：
+  LSP 阶段展示拼写统一为 `Host.LSPLabel()`（细 `ActivationLabel`，无 server 为 "Java off"），
+  `viewmodel.Status.LSPLabel` 为两适配器共享的展示字段；TUI 状态栏计数改直读
+  `Host.GitStatus()` 投影，不再走 `git.RepositoryStatus` 往返。**剩余待做**：
+  GUI 尚无 LSP 客户端注入点（投影通路已通，接客户端是后续阶段）；
+  `statusbar.Status` 与 `viewmodel.Status` 的结构统一（G8c）排期外。
+- **已知代价**：`Frame.Git` 与 `Status` 的 git 字段是**有意重复**
   （树打标记要文件列表，状态栏要计数，分两次读会让两者在一帧内不一致）。
 
 ## 回滚

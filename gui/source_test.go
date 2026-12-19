@@ -268,7 +268,7 @@ func TestStatusAndGitReachTheBar(t *testing.T) {
 	frame := sampleFrame()
 	frame.Status = viewmodel.Status{
 		Branch: "main", Path: "a.java", Line: 1, Column: 1,
-		LSP: viewmodel.LSPReady, Modified: 3,
+		LSP: viewmodel.LSPReady, LSPLabel: "Ready", Modified: 3,
 	}
 	frame.Git = viewmodel.GitStatus{
 		Branch: "main", Ahead: 2, Behind: 1, Modified: 3,
@@ -280,7 +280,7 @@ func TestStatusAndGitReachTheBar(t *testing.T) {
 	u := newUI(frame)
 
 	bar := u.statusBarText(layout.Context{})
-	for _, want := range []string{"main", "ready", "↑2", "↓1", "3 changed", "1 conflicts"} {
+	for _, want := range []string{"main", "Ready", "↑2", "↓1", "3 changed", "1 conflicts"} {
 		if !strings.Contains(bar, want) {
 			t.Errorf("status bar %q missing %q", bar, want)
 		}

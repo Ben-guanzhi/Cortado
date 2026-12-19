@@ -27,7 +27,7 @@ func TestLegacyStatusFieldsKeepTheirMeaning(t *testing.T) {
 	}
 	// The zero values must be inert: an adapter that does not know about the new
 	// fields must not paint a stray "off" or a fake "0 ahead".
-	if status.LSP != "" || status.Ahead != 0 || status.Behind != 0 ||
+	if status.LSP != "" || status.LSPLabel != "" || status.Ahead != 0 || status.Behind != 0 ||
 		status.Modified != 0 || status.Build != "" || status.Run != "" {
 		t.Fatalf("new fields are not inert: %+v", status)
 	}

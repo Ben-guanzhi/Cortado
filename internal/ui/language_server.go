@@ -76,7 +76,15 @@ func (a *IDE) mirrorLSP(ctx context.Context) {
 }
 
 func (a *IDE) applyLSPState(state lsp.ActivationState) {
-	a.statusState.LSP = activationLabel(state)
+	// G8a (ADR-0017): the display spelling is the shared ActivationLabel wording
+	// (the one Host.LSPLabel uses). The state passed in is the authoritative one:
+	// activateLanguageServer supplies session.Activate's result (which normalises a
+	// failed activation to Failed even when the server itself still reports the
+	// pre-failure phase), the startup path supplies the live server state, and the
+	// mirror supplies the Host's current state. Reading the poller's cached label
+	// here instead would show the stale initial phase the instant activation fails,
+	// before the poller's first tick observes it.
+	a.statusState.LSP = session.ActivationLabel(state)
 	a.status.SetStatus(a.statusState)
 }
 

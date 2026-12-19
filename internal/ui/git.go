@@ -242,10 +242,25 @@ func changeKindLabel(kind git.ChangeKind) string {
 }
 
 func (a *IDE) applyGitStatus(ctx context.Context, status git.RepositoryStatus) {
-	a.statusState.Branch = status.Branch
-	a.statusState.Modified = len(status.Files)
-	a.statusState.Ahead = status.Ahead
-	a.statusState.Behind = status.Behind
+	// G8b (ADR-0017): the status-bar counts come straight from the Host's
+	// projection -- the single source the GUI reads too -- instead of being
+	// recomputed from the git shape the event bus carries. The event payload is
+	// only used for what the projection does not carry (the tree's file list and
+	// conflict detection); both always agree because the projection is what the
+	// event was built from. With no Host the event is the only fact, so the
+	// payload stands in for it.
+	if a.host != nil {
+		projection := a.host.GitStatus()
+		a.statusState.Branch = projection.Branch
+		a.statusState.Modified = projection.Modified
+		a.statusState.Ahead = projection.Ahead
+		a.statusState.Behind = projection.Behind
+	} else {
+		a.statusState.Branch = status.Branch
+		a.statusState.Modified = len(status.Files)
+		a.statusState.Ahead = status.Ahead
+		a.statusState.Behind = status.Behind
+	}
 	if err := a.fileTreeView.SetGitChanges(ctx, status.Files); err != nil {
 		a.setNotice(err)
 		return

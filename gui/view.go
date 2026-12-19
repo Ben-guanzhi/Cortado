@@ -697,9 +697,11 @@ func (u *ui) statusBarText(gtx layout.Context) string {
 		"  " + itoa(line) + ":" + itoa(u.frame.Status.Column)
 	// LSP, ahead/behind and the modified count are only shown once the source
 	// reports them; an unwired frame (today's demo before G4) stays quiet rather
-	// than printing a stray "off".
-	if u.frame.Status.LSP != "" {
-		text += "  ·  " + string(u.frame.Status.LSP)
+	// than printing a stray "off". G8a (ADR-0017): the display spelling is the
+	// shared Host.LSPLabel ("Java off", "Importing workspace", ...), the same text
+	// the TUI shows; the coarse LSP field stays the branch value for renderers.
+	if u.frame.Status.LSPLabel != "" {
+		text += "  ·  " + u.frame.Status.LSPLabel
 	}
 	if u.frame.Git.Ahead > 0 || u.frame.Git.Behind > 0 {
 		text += "  ·  ↑" + itoa(u.frame.Git.Ahead) + " ↓" + itoa(u.frame.Git.Behind)
