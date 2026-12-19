@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -489,5 +490,95 @@ func (s *blockingSource) List(ctx context.Context) ([]string, error) {
 		return []string{"a.txt"}, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+}
+
+// TestHostCloseIsSafeUnderConcurrentCallers is the shutdown race ADR-0015 §6
+// warns about: Close is reached from two paths at once (the action handler and
+// the teardown). Before closeMu, both callers saw "not closed", both ran the
+// shutdown work, and both closed the same done channel -- a panic at exit.
+func TestHostCloseIsSafeUnderConcurrentCallers(t *testing.T) {
+	var runs atomic.Int32
+	host := NewHost("/w", HostOptions{
+		Source: &fakeSource{files: []string{"a.txt"}},
+		CloseWork: func(context.Context) error {
+			runs.Add(1)
+			time.Sleep(20 * time.Millisecond)
+			return nil
+		},
+	})
+	if err := host.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	var callers sync.WaitGroup
+	errs := make([]error, 8)
+	for i := range errs {
+		callers.Add(1)
+		go func(index int) {
+			defer callers.Done()
+			errs[index] = host.Close(context.Background())
+		}(i)
+	}
+	callers.Wait()
+
+	if got := runs.Load(); got != 1 {
+		t.Fatalf("CloseWork ran %d times under concurrent Close, want 1", got)
+	}
+	for index, err := range errs {
+		if err != nil {
+			t.Fatalf("Close caller %d returned %v, want nil", index, err)
+		}
+	}
+	if got := host.State(); got != HostClosed {
+		t.Fatalf("state = %s, want %s", got, HostClosed)
+	}
+}
+
+// TestHostServesFramesWhileClosing pins the other half of the shutdown contract:
+// a renderer mid-paint during Close must read the last snapshot, not a half-torn
+// one, and must not race the close work.
+func TestHostServesFramesWhileClosing(t *testing.T) {
+	host := NewHost("/w", HostOptions{
+		Source: &fakeSource{files: []string{"a.txt", "b.txt"}},
+		CloseWork: func(context.Context) error {
+			time.Sleep(20 * time.Millisecond)
+			return nil
+		},
+	})
+	if err := host.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	stop := make(chan struct{})
+	var readers sync.WaitGroup
+	readers.Add(1)
+	go func() {
+		defer readers.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = host.Tree()
+				_ = host.Project()
+				_ = host.Document()
+				_ = host.State()
+			}
+		}
+	}()
+
+	if err := host.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	close(stop)
+	readers.Wait()
+
+	if got := host.State(); got != HostClosed {
+		t.Fatalf("state = %s, want %s", got, HostClosed)
+	}
+	// The snapshot is still readable after the close: a frame in flight is legal.
+	if got := host.Tree().Root(); got == "" {
+		t.Fatalf("tree root emptied after Close; a closing host must keep its last snapshot")
 	}
 }

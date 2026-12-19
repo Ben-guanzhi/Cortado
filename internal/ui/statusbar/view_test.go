@@ -77,3 +77,24 @@ func TestSetStatusEscapesUserTextAndDefaults(t *testing.T) {
 		}
 	}
 }
+
+// TestDirtyIsNotTheGitCount pins the split ADR-0015 G5 made: Modified is the
+// number of changed files, Dirty is the unsaved buffer. Before the split, editing
+// a file in a project without a repository claimed "修改:1".
+func TestDirtyIsNotTheGitCount(t *testing.T) {
+	bar := New().(*view)
+	bar.SetStatus(Status{Branch: "main", Dirty: true, Modified: 2})
+	got := bar.text.GetText(false)
+	if !strings.Contains(got, "修改:2") {
+		t.Fatalf("status = %q, want the git count untouched by the dirty flag", got)
+	}
+	if !strings.Contains(got, "[#FFFF00]*[-]") {
+		t.Fatalf("status = %q, want a dirty marker", got)
+	}
+
+	bar.SetStatus(Status{Branch: "main", Dirty: false, Modified: 0})
+	got = bar.text.GetText(false)
+	if strings.Contains(got, "[#FFFF00]*[-]") {
+		t.Fatalf("clean status = %q, must not show a dirty marker", got)
+	}
+}

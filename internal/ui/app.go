@@ -112,7 +112,7 @@ func newIDE(projectName string, bus *event.Bus, application *tview.Application, 
 		spacer:       tview.NewBox(),
 		treeVisible:  true,
 		statusState: statusbar.Status{
-			Branch:   "-",
+			Branch:   "",
 			Modified: 0,
 			Line:     1,
 			Column:   1,
@@ -519,11 +519,7 @@ func (a *IDE) newEditor() *editorui.Component {
 			delete(a.buildDiagnostics, filepath.Clean(component.Path()))
 		}
 		component.SetDiagnostics(nil)
-		if dirty {
-			a.statusState.Modified = 1
-		} else {
-			a.statusState.Modified = 0
-		}
+		a.statusState.Dirty = dirty
 		a.status.SetStatus(a.statusState)
 	})
 	component.SetOpenedHandler(func(path string) {
@@ -627,6 +623,7 @@ func (a *IDE) closeEditor() {
 	a.statusState.Line = 1
 	a.statusState.Column = 1
 	a.statusState.Modified = 0
+	a.statusState.Dirty = false
 	a.statusState.Notice = ""
 	a.status.SetStatus(a.statusState)
 	a.title.SetText(a.windowTitle("Welcome", false))

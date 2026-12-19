@@ -6,7 +6,11 @@ import (
 )
 
 type Status struct {
-	Branch   string
+	Branch string
+	// Dirty is the open buffer's unsaved state. It used to share Modified with
+	// the git count, so editing a file in a repo-less project claimed "修改:1";
+	// the two facts are now separate, matching viewmodel.Status.
+	Dirty    bool
 	Modified int
 	Line     int
 	Column   int

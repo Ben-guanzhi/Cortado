@@ -1,0 +1,69 @@
+{
+  "session": {
+    "file": "src/main/App.java",
+    "content": "class App {\n    int value = 1;\n}\n",
+    "language": "java",
+    "total": 4,
+    "firstLine": "class App {",
+    "branch": "",
+    "cursorLine": 1,
+    "cursorColumn": 1,
+    "dirty": false,
+    "modified": 0
+  },
+  "diagnostics": {
+    "text": "class App {\n\tString face = \"\uD83D\uDE00\"; // note\n}\n",
+    "cases": [
+      {
+        "line": 0,
+        "character": 0,
+        "severity": 1,
+        "message": "boom",
+        "wantLine": 1,
+        "wantColumn": 1,
+        "wantCoreSeverity": 1,
+        "wantViewSeverity": "error"
+      },
+      {
+        "line": 1,
+        "character": 14,
+        "severity": 2,
+        "message": "careful",
+        "wantLine": 2,
+        "wantColumn": 15,
+        "wantCoreSeverity": 2,
+        "wantViewSeverity": "warning"
+      },
+      {
+        "line": 1,
+        "character": 17,
+        "severity": 3,
+        "message": "info",
+        "wantLine": 2,
+        "wantColumn": 18,
+        "wantCoreSeverity": 2,
+        "wantViewSeverity": "info"
+      },
+      {
+        "line": 1,
+        "character": 19,
+        "severity": 4,
+        "message": "hint",
+        "wantLine": 2,
+        "wantColumn": 19,
+        "wantCoreSeverity": 2,
+        "wantViewSeverity": "hint"
+      },
+      {
+        "line": 2,
+        "character": 0,
+        "severity": 0,
+        "message": "unspecified",
+        "wantLine": 3,
+        "wantColumn": 1,
+        "wantCoreSeverity": 2,
+        "wantViewSeverity": "unknown"
+      }
+    ]
+  }
+}

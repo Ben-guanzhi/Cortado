@@ -75,6 +75,11 @@ func (s HostState) String() string {
 // lifecycle owner calls Start/Close, and a poller may call Refresh.
 type Host struct {
 	mu sync.RWMutex
+	// closeMu serialises the whole Close sequence. Without it two concurrent
+	// callers both saw "not closed", both ran the shutdown work, and both closed
+	// the same done channel -- a panic at the one moment the process is exiting.
+	// Close is a shutdown path, so blocking the second caller is the right trade.
+	closeMu sync.Mutex
 
 	state   HostState
 	root    string
@@ -218,6 +223,8 @@ func (h *Host) Close(ctx context.Context) error {
 	if h == nil {
 		return nil
 	}
+	h.closeMu.Lock()
+	defer h.closeMu.Unlock()
 	h.mu.Lock()
 	if h.state == HostClosed {
 		err := h.err

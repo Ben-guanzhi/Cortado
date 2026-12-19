@@ -688,6 +688,11 @@ func (u *ui) statusBarText(gtx layout.Context) string {
 		// before Status, and showing an empty branch would look like "no repo".
 		branch = u.frame.Git.Branch
 	}
+	if branch == "" {
+		// The TUI's status bar spells "no repository" as "-", and both adapters
+		// show the same fact, so the GUI does not invent a different blank.
+		branch = "-"
+	}
 	text := branch + dirtyMark(u.frame.Status.Dirty) + "  " + u.frame.Status.Path +
 		"  " + itoa(line) + ":" + itoa(u.frame.Status.Column)
 	// LSP, ahead/behind and the modified count are only shown once the source

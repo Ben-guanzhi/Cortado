@@ -47,6 +47,9 @@ func (v *view) SetStatus(status Status) {
 	var text strings.Builder
 	text.WriteString(color(theme.Success) + "分支:" + tview.Escape(status.Branch))
 	text.WriteString("[-] " + color(theme.Warning) + "修改:" + strconv.Itoa(status.Modified) + "[-] ")
+	if status.Dirty {
+		text.WriteString(color(theme.Warning) + "*[-] ")
+	}
 	if status.Ahead > 0 || status.Behind > 0 {
 		text.WriteString(color(theme.Warning) + "↑" + strconv.Itoa(status.Ahead) + " ↓" + strconv.Itoa(status.Behind) + "[-] ")
 	}

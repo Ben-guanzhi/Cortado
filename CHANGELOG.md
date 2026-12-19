@@ -7,13 +7,19 @@
 ## [Unreleased]
 
 ### Added
+- 双适配器一致性 golden（ADR-0015 G5）：同一项目在 TUI 与 GUI 下逐字段相等
+  （路径、语言、总行数、1-based 光标行列、dirty、git 计数）由
+  `internal/viewmodel/testdata/adapters-golden.json` 一份夹具断言；诊断投影的
+  UTF-16 列与四级 severity 同源，`editor-core` 只有 error/warning 的既有折叠
+  由 golden 显式记录。关闭顺序补并发测试：`Host.Close` 串行化（此前两个退出路径
+  同时关闭会二次 `close(done)` panic），GUI 两条退出路径并发调用不再重复关闭
 - GUI 适配器接入真实会话（ADR-0015 G4，预览形态）：`gide-gui [PROJECT]` 用
   `internal/core/session.Host` 打开真实项目，文件树来自 `project.Files`（与 TUI
   同一份），点击/Enter 文件经 `Host.OpenDocument` 打开；视口、主题、树折叠/选中
   全部“适配器写、核心回显”（`Source.SetViewport/SetTheme/SetLayout/SetTree`），
   每帧快照不再重置视图状态；投影树按 `Host.Revision()` 缓存（文件集未变不重建）；
   退出经 `Host.Close` 的 3s 兜底（DestroyEvent 与 Ctrl+Q 共用）。演示数据源
-  `demoSource` 降为测试夹具；GUI 仍无 LSP/诊断/编辑写回（G5）
+  `demoSource` 降为测试夹具；GUI 仍无 LSP/诊断/编辑写回（G5b）
 - 进程外插件运行时（P4-2，ADR-0011，`docs/spec/plugin-protocol.md`）：注册表
   `.gide/extensions.json` / `~/.gide/extensions.json`（项目覆盖用户，合并 ≤16，
   命令 argv 上限、env 键数、文件大小全有界）；插件为 stdio JSON-RPC 2.0
@@ -44,6 +50,9 @@
   `ui.RemoteSession` 接口注入（无 import 环）
 
 ### Changed
+- TUI 状态栏的「修改:N」不再兼职未保存标记（ADR-0015 G5）：`Modified` 只表示
+  git 变更文件数，文档脏状态改为独立的 `Dirty`，有未保存改动时渲染 `*`；无仓库时
+  TUI 与 GUI 的状态栏都显示 `-`（此前 TUI 把 `-` 当状态存、GUI 留空）
 - 事件契约中立化（ADR-0015 G1b，无用户可见行为变化）：`ThemeChanged` payload
   由 `theme.Theme`（含 tcell 颜色）改为 `viewmodel.Theme`（名称 + 覆盖），TUI 订阅侧
   经 `theme.Resolve` 反解回终端调色板；`ProjectOpened` payload 由 `string` 改为

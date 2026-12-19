@@ -148,7 +148,7 @@ GUI 每帧调 `Source.Frame() viewmodel.Frame`，事件只用于 `op.InvalidateC
 | G2 | `core/session` 补 `Host` 骨架（`Start/Close/State`），先只接管项目文件集 | G1a + 2.3 收尾 | **已落地**（2026-12-18，见下） |
 | G3 | `Host.Window/OpenDocument/SaveDocument` 从 `ui/editor` 下沉；P2 诊断投影 | G2 | **已落地**（2026-12-18，见下） |
 | G4 | GUI 接 `sessionSource`，删除 `demoSource` 生产路径 | G3 | **已落地**（2026-12-18，见下） |
-| G5 | 双适配器一致性 golden + 关闭顺序 race 测试 | G4 | 待做 |
+| G5 | 双适配器一致性 golden + 关闭顺序 race 测试 | G4 | **已落地**（2026-12-19，见下） |
 
 **纪律**：G2 之前不改 `internal/ui` 一行；G3 的 TUI 改动必须是「别名 + 转发」，
 不允许顺带重构（ADR-0014 的回滚承诺依赖这一点）。
@@ -305,6 +305,44 @@ GUI 从演示数据切到真实会话，生产路径不再引用 `demoSource`：
 `Frame/Window/SetViewport`，`view.go` 去掉四处写回与 `sink.open`，`Host` 去掉
 Theme/Viewport/Revision/Total。GUI 回到演示数据；TUI 无影响。
 
+### G5 执行记录（2026-12-19）
+
+A7（同一项目：两个适配器逐字段相等）与 §6 的关闭顺序，落成两个模块共享的
+golden 与两组 race 测试。**行为上只有一个用户可见变化**：状态栏的「修改:N」
+不再兼任「文档有未保存改动」，脏标记单独渲染。
+
+| 文件 | 内容 |
+|---|---|
+| `internal/viewmodel/testdata/adapters-golden.json`（新） | 唯一的跨模块夹具：一个文件的路径/内容/语言/总行数/首行，状态事实（分支、1-based 光标行列、dirty、git 计数），五个诊断用例（error/warning/info/hint/未指定，含 astral 字符的 UTF-16 列） |
+| `internal/ui/consistency_test.go`（新） | TUI 半边：真 `IDE` + 真 `Host` 开夹具文件，断言与 golden 相等；诊断经 `convertDiagnostics`（= `session.ConvertDiagnostics`）断言位置与 core severity |
+| `gui/consistency_test.go`（新） | GUI 半边：真 `sessionSource` 开同一文件，断言同一 golden；诊断经 `session.ViewDiagnostics` 断言位置与四级 severity；`TestAdapterSeverityGapIsOnlyInfoAndHint` 把「editor-core 只有 error/warning」这唯一刻意差异钉在 golden 上 |
+| `internal/core/session/host_test.go` | `TestHostCloseIsSafeUnderConcurrentCallers`（8 并发 Close，CloseWork 只跑一次、无第二次 `close(done)` panic）、`TestHostServesFramesWhileClosing`（关闭期并发读树/文档/状态） |
+| `gui/lifecycle_test.go`（新） | 两条退出路径并发调 `closeSession`、无 `Close` 的 `Source` 直接返回 |
+| `internal/core/session/host.go` | `Host.closeMu`：串行化整个 Close；此前两个并发调用都看到「未关闭」，都跑关闭工作并各自 `close(done)` |
+| `internal/ui/statusbar/{statusbar,view}.go` | `Status.Dirty` 与 `Modified` 分离（`Modified` 只表示 git 变更文件数）；有未保存改动时渲染 `*` |
+| `internal/ui/app.go` | 初始 `Branch` 由 `"-"` 改为空（`"-"` 是渲染默认值，不是状态）；脏标记写 `Dirty`，不再写 `Modified`；关标签时两者都清 |
+| `gui/view.go` | 无仓库时状态栏统一显示 `-`（与 TUI 同一拼写），而不是静默留空 |
+
+三个刻意取舍：
+
+1. **golden 放在 `internal/viewmodel/testdata/`，两个模块各读同一份。** 放在任一
+   适配器下都会让另一侧用 `../` 猜路径；视图模型是两边共同依赖，夹具跟着它。
+2. **`Branch` 的空值语义是「没有仓库」，`-` 只在渲染层出现。** 旧 TUI 把 `-`
+   存进状态、GUI 存空串，A7 比对的是同一事实却永远不等；把默认值留在视图里，
+   两个适配器的状态字段才是可比的。
+3. **`info`/`hint` 的 severity 差异不修。** `editor-core.Diagnostic` 只有
+   error/warning（TUI 从未画过另外两级），改它就是改 TUI 词汇表；golden 用
+   `wantCoreSeverity`/`wantViewSeverity` 两列显式记录，任何一侧漂移都会红。
+
+**验证（全部实跑）**：`./scripts/lint-boundary.sh` ok；`GOWORK=off go vet ./...` /
+`go build ./...` clean；`GOWORK=off go test -count=1 ./...` 全绿；
+`go test -count=1 -race ./internal/ui ./internal/core/session` ok；
+`cd gui && go vet ./... && go test -count=1 -race ./...` ok。
+
+**G5 回滚**：删两个 `consistency_test.go` 与 golden，删 `Host.closeMu`（并发 Close
+会恢复 panic，见测试注释），`statusState.Dirty` 与 `Status.Dirty` 删除、渲染恢复
+`Modified`，`Branch` 初值恢复 `"-"`。
+
 ## 被否方案
 
 | 方案 | 否决原因 |
@@ -329,12 +367,13 @@ Theme/Viewport/Revision/Total。GUI 回到演示数据；TUI 无影响。
   规则 10（会话门面必须叫 `Host`）。三条都做过正负验证。
 - **`make check-gui`** 单独存在且**不入 `check` 依赖**：GUI 需要 CGO 与 GL 头，
   无工具链的机器仍须能跑 `make check`（这正是 `gui/` 是嵌套模块的原因）。
-- **阻塞已解除**：ADR-0014 §阶段 2.3 收尾完成后，G1b、G2、G3、G4 都已落地
-  （2026-12-18）。下一步是 **G5**：双适配器一致性 golden、关闭顺序 race，
-  以及 GUI 侧的 LSP/诊断投影与编辑写回（`Frame.Status.LSP`/`Diagnostics` 目前为空，
-  GUI 仍只读）。
+- **G0–G5 全部落地**（2026-12-19）。**剩余待做（G5b）**：状态事实仍有两处并存
+  （`viewmodel.Status` 与 `ui/statusbar.Status`，字段名已对齐、来源仍各自计算），
+  `Frame.Status.LSP/Branch` 在 GUI 侧仍为空（无 git 轮询、无 LSP），
+  `Frame.Diagnostics` 未接、GUI 仍只读。这些都需要新的阶段（服务所有权下沉），
+  不在 G5 范围。
 - **已知代价**：状态字段两处并存（`viewmodel.Status` 与 `ui/statusbar.Status`）在
-  G5 之前是事实上的双轨；`Frame.Git` 与 `Status` 的 git 字段是**有意重复**
+  G5b 之前是事实上的双轨；`Frame.Git` 与 `Status` 的 git 字段是**有意重复**
   （树打标记要文件列表，状态栏要计数，分两次读会让两者在一帧内不一致）。
 
 ## 回滚
