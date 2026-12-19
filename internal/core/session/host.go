@@ -13,6 +13,7 @@ import (
 
 	"gide/internal/core/project"
 	core "gide/internal/editor-core"
+	"gide/internal/lsp"
 	"gide/internal/viewmodel"
 )
 
@@ -112,6 +113,11 @@ type Host struct {
 	// reports the zero GitStatus, which is the honest "nothing known yet".
 	git         *GitPoller
 	gitInterval time.Duration
+	// lsp polls the language server's diagnostics for both adapters (G7). Nil
+	// when the Java module is off; every read path then reports the zero
+	// diagnostics and the LSPOff state, which is the honest "nothing known yet".
+	lsp        *LSPPoller
+	lspStarted bool
 
 	// cancel stops anything started with the session's own context.
 	cancel context.CancelFunc
@@ -143,6 +149,20 @@ type HostOptions struct {
 	// git service can point at a worktree or a remote mirror) says so here, so
 	// there is exactly one entry point that can hand the poller a service.
 	GitRepoPath string
+	// LSP is the diagnostics source (G7). Nil means the Java module is off: the
+	// Host then reports the zero diagnostics everywhere, the LSPOff state, and
+	// never polls. An adapter that wants LSP diagnostics passes the server the
+	// TUI also drives, so one poller serves both front ends. The concrete value
+	// must satisfy Activator; the TUI's LanguageServer does structurally.
+	LSP Activator
+	// LSPDocuments optionally reuses a Documents the adapter already built (the
+	// TUI shares it with navigation requests). Nil means the Host creates one
+	// bound to LSP.
+	LSPDocuments *Documents
+	// LSPRevisions optionally reuses a Revisions the adapter already holds (the
+	// TUI's navigation staleness reads the same counter). Nil means the Host
+	// creates one.
+	LSPRevisions *Revisions
 	// CloseWork runs during Close, before the timeout is applied. It is where G3
 	// hangs didClose / process shutdown / WaitGroup waits.
 	CloseWork func(context.Context) error
@@ -166,6 +186,7 @@ func NewHost(root string, options HostOptions) *Host {
 		closeFn:     options.CloseWork,
 		git:         NewGitPoller(options.Git, repoPath),
 		gitInterval: options.GitInterval,
+		lsp:         NewLSPPoller(options.LSP, options.LSPDocuments, options.LSPRevisions, root),
 		done:        make(chan struct{}),
 		buffer:      NewBuffer(options.Files),
 	}
@@ -230,6 +251,8 @@ func (h *Host) Start(ctx context.Context) error {
 		h.state = HostReady
 	}
 	git, gitInterval := h.git, h.gitInterval
+	lspPoller, startLSP := h.lsp, !h.lspStarted
+	h.lspStarted = true
 	h.mu.Unlock()
 	// The git poller gets the session context, so Close cancels it; the first
 	// RefreshGit runs here so the first frame after Start already has facts.
@@ -239,6 +262,11 @@ func (h *Host) Start(ctx context.Context) error {
 	// and this one never exists).
 	if git != nil {
 		git.StartGit(sessionCtx, gitInterval)
+	}
+	// Same discipline for the diagnostics poller (G7): inert without an activator,
+	// so a project with the Java module off starts no goroutine.
+	if startLSP {
+		lspPoller.StartLSP(sessionCtx, PollInterval)
 	}
 	return nil
 }
@@ -659,6 +687,143 @@ func (h *Host) StartGitPoller(ctx context.Context) error {
 	}
 	git.StartGit(ctx, interval)
 	return nil
+}
+
+// StartLSPPoller starts the diagnostics poll loop on an adapter-owned context.
+// Start already starts it for a Host that was started through Start; this is the
+// entry point for an adapter that owns its own event loop (the TUI) and never
+// calls Start. It is idempotent: a second call is a no-op, because "start the
+// poller" is often wired from two places (Run and a module toggle) and two
+// loops would poll the same server at the same rate twice.
+//
+// It returns an error only when the host is nil or already closed. With no LSP
+// configured it is a no-op (the Java-off case), mirroring StartGitPoller.
+func (h *Host) StartLSPPoller(ctx context.Context) error {
+	if h == nil {
+		return errors.New("session: nil host")
+	}
+	h.mu.Lock()
+	if h.state == HostClosed || h.state == HostClosing {
+		state := h.state
+		h.mu.Unlock()
+		return fmt.Errorf("session: StartLSPPoller in state %s", state)
+	}
+	if h.lspStarted || h.lsp == nil || h.lsp.activator == nil {
+		h.lspStarted = true
+		h.mu.Unlock()
+		return nil
+	}
+	h.lspStarted = true
+	lsp := h.lsp
+	h.mu.Unlock()
+	lsp.StartLSP(ctx, PollInterval)
+	return nil
+}
+
+// LSPDiagnostics is the newest accepted batch, projected for renderers (the
+// GUI's Frame.Diagnostics). It is empty when no LSP is configured or no batch
+// has been accepted yet — the honest "nothing known yet", not an error.
+func (h *Host) LSPDiagnostics() []viewmodel.Diagnostic {
+	if h == nil {
+		return nil
+	}
+	h.mu.RLock()
+	lsp := h.lsp
+	h.mu.RUnlock()
+	return lsp.Diagnostics()
+}
+
+// LSPDiagnosticsRevision counts accepted batches. A renderer caches its
+// projected markers and rebuilds only when this changes; the batch itself is
+// not safe to compare cheaply.
+func (h *Host) LSPDiagnosticsRevision() uint64 {
+	if h == nil {
+		return 0
+	}
+	h.mu.RLock()
+	lsp := h.lsp
+	h.mu.RUnlock()
+	if lsp == nil {
+		return 0
+	}
+	return lsp.DiagnosticsRevision()
+}
+
+// LSPDiagnosticsChanged is closed once per accepted batch, the level signal an
+// adapter's event mirror watches (the same pattern as GitChanged).
+func (h *Host) LSPDiagnosticsChanged() <-chan struct{} {
+	if h == nil {
+		return nil
+	}
+	h.mu.RLock()
+	lsp := h.lsp
+	h.mu.RUnlock()
+	return lsp.DiagnosticsChanged()
+}
+
+// LSPState is the coarse renderer-facing language-server phase (off / activating
+// / ready / failed). It is the value a renderer branches on; the fine-grained
+// progress text is ActivationLabel(LSPActivationState()).
+func (h *Host) LSPState() viewmodel.LSPState {
+	if h == nil || h.lsp == nil || h.lsp.activator == nil {
+		return viewmodel.LSPOff
+	}
+	switch h.lsp.LSPState() {
+	case lsp.Ready:
+		return viewmodel.LSPReady
+	case lsp.Failed:
+		return viewmodel.LSPFailed
+	case lsp.NotChecked:
+		return viewmodel.LSPOff
+	default:
+		return viewmodel.LSPActivating
+	}
+}
+
+// LSPActivationState is the fine-grained activation state, spelled for status
+// bars via ActivationLabel. Adapters that show "Importing workspace" use this;
+// renderers that only branch use LSPState.
+func (h *Host) LSPActivationState() lsp.ActivationState {
+	if h == nil || h.lsp == nil {
+		return lsp.NotChecked
+	}
+	return h.lsp.LSPState()
+}
+
+// LSPChanged is closed once per observed activation-state change. An adapter's
+// event mirror watches it to repaint the status label (the TUI after G7b).
+func (h *Host) LSPChanged() <-chan struct{} {
+	if h == nil {
+		return nil
+	}
+	h.mu.RLock()
+	lsp := h.lsp
+	h.mu.RUnlock()
+	return lsp.LSPChanged()
+}
+
+// SetCurrentDocument tells the session which document the adapter shows now, so
+// the diagnostics poller can judge staleness against it (ADR-0016: the adapter
+// pushes, the core never reaches into the editor). The adapter calls it from its
+// UI thread on every edit and document switch.
+func (h *Host) SetCurrentDocument(path, text string) {
+	if h == nil {
+		return
+	}
+	h.mu.RLock()
+	lsp := h.lsp
+	h.mu.RUnlock()
+	lsp.SetCurrentDocument(path, text)
+}
+
+// LSPRevisions exposes the shared revision counter and diagnostic cache, so an
+// adapter that reads the raw batch (the TUI's build+LSP merge) reads the same
+// cache the poller writes.
+func (h *Host) LSPRevisions() *Revisions {
+	if h == nil || h.lsp == nil {
+		return nil
+	}
+	return h.lsp.revisions
 }
 
 // samePath compares two paths the way the adapters do: cleaned, case-folded on
