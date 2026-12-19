@@ -204,16 +204,19 @@ func TestLSPPollerSwitchedDocumentDropsBatch(t *testing.T) {
 	}
 }
 
-// TestLSPPollerWaitsForReady pins that the poller never fetches diagnostics from
-// a server that is not Ready, and that it reports state changes as a level
-// signal (the TUI status bar mirrors it after G7b).
-func TestLSPPollerWaitsForReady(t *testing.T) {
+// TestLSPPollerFetchesRegardlessOfActivationState pins the G7 contract: the poller
+// mirrors the activation state but does NOT gate fetching on it. The TUI's old
+// loop fetched diagnostics whatever the server reported (only its didOpen /
+// didChange feed was Ready-gated), and a server that publishes a batch while
+// still Importing must have it accepted -- gating here would strand those
+// batches. It also pins that a state change is reported as a level signal.
+func TestLSPPollerFetchesRegardlessOfActivationState(t *testing.T) {
 	activator := newPollFake(lsp.Importing)
 	path := "/w/App.java"
 	activator.setDiagnostics(DocumentURI(path), []protocol.Diagnostic{{
 		Range:    protocol.Range{Start: protocol.Position{Line: 0, Character: 0}},
 		Severity: protocol.DiagnosticSeverityError,
-		Message:  "too early",
+		Message:  "importing batch",
 	}})
 	documents := NewDocuments(nil)
 	poller := NewLSPPoller(activator, documents, nil, "/w")
@@ -221,11 +224,11 @@ func TestLSPPollerWaitsForReady(t *testing.T) {
 	stateChanged := poller.LSPChanged()
 
 	poller.pollOnce(context.Background())
-	if got := poller.DiagnosticsRevision(); got != 0 {
-		t.Fatalf("batch fetched before Ready (revision %d), want none", got)
-	}
 	if got := poller.LSPState(); got != lsp.Importing {
 		t.Fatalf("observed state = %v, want Importing", got)
+	}
+	if got := poller.DiagnosticsRevision(); got != 1 {
+		t.Fatalf("batch accepted while Importing (revision %d), want 1", got)
 	}
 
 	activator.setState(lsp.Ready)
@@ -234,8 +237,9 @@ func TestLSPPollerWaitsForReady(t *testing.T) {
 	if got := poller.LSPState(); got != lsp.Ready {
 		t.Fatalf("observed state = %v, want Ready", got)
 	}
+	// The batch is identical, so the second poll dedups and does not repaint.
 	if got := poller.DiagnosticsRevision(); got != 1 {
-		t.Fatalf("revision after Ready = %d, want 1", got)
+		t.Fatalf("identical batch repainted (revision %d), want 1", got)
 	}
 }
 
