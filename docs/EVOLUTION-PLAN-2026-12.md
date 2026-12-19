@@ -60,7 +60,7 @@
 |---|---|---|
 | P1-1 ✅ | LSP 服务器**按需启动**：项目探测到 Java/Spring 才拉起 JDT-LS/Spring-LS，纯 Go/Python 项目零 Java 进程（Lithe 零空闲占用；也是内存承诺 <200MB 的最强保障）。已实现：`internal/lsp.IsJavaProject` 有界探测 + `newLanguageServer` 返回 nil（ADR-0005） | Lithe |
 | P1-2 部分 ✅ | 编辑器内核收敛：`internal/editor-core` 与 tview 视图分离，`internal/ui/editor` 只做渲染映射。高亮引擎与 HighlightWorker 已迁入 `internal/editor-core`（ADR-0006），边界 lint 强制；**文本缓冲/撤销栈提取显式推迟为 P1-2b**（触发条件：第二绑定立项） | Winc winc-core / PROMPTS 原始设想 |
-| P1-3 | 高亮 worker 与 LSP 诊断 worker 的背压与取消路径收口（已有高亮 worker，继续补取消语义测试） | Winc（keystroke-to-frame 预算的 Go 侧等价物） |
+| P1-3 ✅ | 高亮 worker 与 LSP 诊断 worker 的背压与取消路径收口：`HighlightWorker` 的 `Request`/`Stop` 竞态不再 panic（此前 `Stop` 关闭请求通道，并发最后一发就是 send on closed channel；现在只经 `done` 退出，`Request` 前后都 select `done`），单槽背压（最新请求覆盖待处理请求）与「已取消请求不投递」由测试钉住；LSP 诊断轮询的取消路径由 `TestLanguageServerActivationStopsWithUI` / poll 测试覆盖 | Winc（keystroke-to-frame 预算的 Go 侧等价物） |
 
 **验收**：bench 基线全绿；纯 Go 项目运行时零 Java 进程（进程表冒烟）；`internal/editor-core` 无 tview import（go vet / 自定义 lint 检查）。
 

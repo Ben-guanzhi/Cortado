@@ -60,6 +60,14 @@
   `internal/event/contract_test.go` 的 payload 表同步改期望值；两条均为 GUI 适配器
   读契约的前置，TUI 行为不变
 
+### Fixed
+- 高亮 worker 的关闭竞态（P1-3）：`HighlightWorker.Stop` 过去会关闭请求通道，
+  与并发 `Request`（编辑回调与关闭路径本就走不同 goroutine）撞上即
+  `send on closed channel` panic；现在 worker 只经 context 退出，请求通道不关闭，
+  `Request` 在发送前后都 select `done`，`Stop` 幂等且不被迟到的编辑阻塞。
+  新增测试钉住：4 个发送者与 `Stop` 竞跑 20 轮不 panic、`Stop` 后 `Request`
+  是 no-op 且不投递、已取消请求不产生结果、单槽背压只保留最新版本
+
 ### Security
 - 远端 server 加固（安全复审）：`git.worktree.add` 的 checkout 路径校验
   （非空、相对路径按项目根解析、不得等于项目根本身——否则覆盖 server 自身

@@ -72,10 +72,7 @@ func StartHighlightWorker(apply func(HighlightResult, uint64, error)) *Highlight
 			select {
 			case <-ctx.Done():
 				return
-			case request, ok := <-worker.requests:
-				if !ok {
-					return
-				}
+			case request := <-worker.requests:
 				if request.Context.Err() != nil {
 					continue
 				}
@@ -115,21 +112,33 @@ func StartHighlightWorker(apply func(HighlightResult, uint64, error)) *Highlight
 
 // Request replaces any pending request and queues req for tokenization.
 // It never blocks the caller.
+//
+// Request races Stop by design: an edit callback and the close path can run on
+// different goroutines. The channel is therefore never closed -- closing it
+// turned the last send into "send on closed channel", which is a panic in the
+// one place (shutdown) that must not panic. A stopped worker is detected through
+// done instead, and every send selects on done so it cannot block after Stop.
 func (w *HighlightWorker) Request(req HighlightRequest) {
 	if w == nil {
 		return
 	}
-	select {
-	case w.requests <- req:
-	default:
-		// A pending request is superseded: drop it and queue the newest.
+	for {
 		select {
-		case <-w.requests:
+		case <-w.done:
+			return
 		default:
 		}
 		select {
 		case w.requests <- req:
+			return
 		case <-w.done:
+			return
+		default:
+			// A pending request is superseded: drop it and queue the newest.
+			select {
+			case <-w.requests:
+			default:
+			}
 		}
 	}
 }
@@ -144,14 +153,15 @@ func (w *HighlightWorker) DeliveryDone() <-chan struct{} {
 	return w.deliveryDone
 }
 
-// Stop cancels the worker and waits for its goroutines to exit.
+// Stop cancels the worker and waits for its goroutines to exit. It is
+// idempotent and safe to race Request: the worker exits through its context,
+// not through a channel close.
 func (w *HighlightWorker) Stop() {
 	if w == nil {
 		return
 	}
 	w.once.Do(func() {
 		w.cancel()
-		close(w.requests)
 		// Delivery may be waiting for the UI goroutine that called Close.
 		<-w.done
 	})
