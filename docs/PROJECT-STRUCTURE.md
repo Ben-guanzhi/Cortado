@@ -1,6 +1,6 @@
 # Cortado（gide）项目结构深度分析
 
-> 分析基线：分支 `feat/p1-on-demand-lsp-and-editor-core`，提交 `e44ea6d`（2026-12-16）
+> 分析基线：分支 `feat/p1-on-demand-lsp-and-editor-core`，提交 `2796d67`（2026-12-20）
 > 统计口径：`cmd/` 与 `internal/` 下的 `.go` 文件；行数为物理行，**不等于有效代码行或测试覆盖率**。
 > 本文是结构说明，不替代 `docs/DECISIONS/` 中的架构决策记录。
 
@@ -8,30 +8,33 @@
 
 ## 1. 结论摘要
 
-Cortado（内部模块名 `gide`）是一个**面向 Spring Boot 的终端 TUI 单二进制 IDE**：
-界面基于 `tview/tcell`，编辑高亮基于 tree-sitter，Java 语言能力外置为 JDT-LS
-进程，Git 操作通过 `go-git` 在进程内完成，并额外提供远程开发、进程外插件、
-MCP 工具注册表和签名自更新。
+Cortado（内部模块名 `gide`）是一个**面向 Spring Boot 的 IDE**，形态为「无头核心 +
+两个薄适配器」（ADR-0012/0013）：默认产物是终端 TUI 单二进制（界面基于
+`tview/tcell`），另有一个只读的 Gio GUI 预览（`gide-gui`，嵌套模块）。编辑高亮基于
+tree-sitter，Java 语言能力外置为 JDT-LS 进程，Git 操作通过 `go-git` 在进程内完成，
+并额外提供远程开发、进程外插件、MCP 工具注册表和签名自更新。
 
 关键数据：
 
 | 指标 | 数值 |
 |---|---:|
-| Go 包数量 | 27（25 个 `internal` 包 + 2 个 `cmd` 包） |
-| 源码文件 / 测试文件 | 83 / 60 |
-| 源码行数 | 19,230 |
-| 测试代码行数 | 11,321（测试/源码行数比 ≈ 0.59） |
+| Go 包数量 | 31（29 个 `internal` 包 + 2 个 `cmd` 包）；另有嵌套模块 `gide/gui`（不计入主模块 `go list`） |
+| 源码文件 / 测试文件 | 104 / 83 |
+| 源码行数 | 24,233 |
+| 测试代码行数 | 15,584（测试/源码行数比 ≈ 0.64） |
 | 现有 `gide.exe` | 约 28.3 MiB（29,681,672 B） |
 | 构建产物目录 `dist/windows-amd64` | 约 68.2 MiB（含运行时资源，不等于二进制体积） |
 | 性能预算 | `docs/perf-budgets.json`，冷启动/首帧/大文件/内存等，报告不阻塞 |
 
-结构上的三个主动设计：
+结构上的四个主动设计：
 
-1. **视图与逻辑分离**：语法高亮等纯逻辑位于 `internal/editor-core`，不依赖
+1. **无头核心 + 两个薄适配器**：会话/服务协调收敛在 `internal/core/**`（`Host` 门面），
+   渲染契约是 `internal/viewmodel`（纯 DTO），TUI 与 GUI 都是只读投影（ADR-0012/0013）。
+2. **视图与逻辑分离**：语法高亮等纯逻辑位于 `internal/editor-core`，不依赖
    `tview/tcell`；tview 耦合集中在 `internal/ui/editor/view.go`。
-2. **外部进程边界**：LSP、插件 sidecar 都是独立进程，通过 stdio JSON-RPC 通信，
+3. **外部进程边界**：LSP、插件 sidecar 都是独立进程，通过 stdio JSON-RPC 通信，
    主进程不内嵌语言服务或插件运行时。
-3. **事件驱动的 UI 解耦**：后台服务（Git、构建、运行、LSP）通过 `internal/event`
+4. **事件驱动的 UI 解耦**：后台服务（Git、构建、运行、LSP）通过 `internal/event`
    总线向 UI 推送状态，UI 不直接持有所有服务内部状态。
 
 同时存在几处需要关注的结构性风险，集中在第 12 节：构建工具链版本不一致、
@@ -44,8 +47,8 @@ MCP 工具注册表和签名自更新。
 
 ### 2.1 产品定位
 
-- 轻量、键盘优先、单二进制的 Spring Boot IDE。
-- 只在终端运行（TUI），不做 Web 端、GUI 窗口、索引数据库、调试器。
+- 轻量、键盘优先的 Spring Boot IDE；默认产物是终端 TUI 单二进制，另有只读 GUI 预览。
+- 无头核心 + TUI/GUI 两个薄适配器（ADR-0012/0013）；不做 Web 端、索引数据库、调试器。
 - Java 仅用于**语言服务器**（JDT-LS / Spring Boot LS），IDE 本体是纯 Go 二进制。
 - 不在 `go.work` 中，不引用工作区其他产品代码，零跨仓依赖。
 
@@ -69,6 +72,7 @@ MCP 工具注册表和签名自更新。
 | 配置 | `internal/config` | `~/.gide/config.json` 与 `~/.gide/keymap.json`，JSON 持久化 |
 | 项目脚手架 | `internal/ui/initializer.go`、`internal/ui/modal/initializer.go` | 新建 Spring Boot 项目骨架 |
 | 主题 | `internal/ui/theme`、`internal/ui/modal/theme.go` | 内置主题与颜色覆盖 |
+| GUI 适配器 | `gui/`（嵌套模块，`module gide/gui`） | 只读 Gio 预览：经 `viewmodel` 投影 `core/session.Host`，画文件树/文档/视口/状态栏/git 标记；无编辑与 LSP 客户端 |
 
 ---
 
@@ -79,9 +83,10 @@ Cortado/
 ├── cmd/
 │   ├── gide/                  # 主程序：TUI、server、mcp、plugin、update 子命令
 │   └── gide-release/          # 发布打包工具（六平台产物 + SHA256SUMS）
-├── internal/                  # 全部实现代码（27 个包，见第 5 节）
+├── internal/                  # 全部实现代码（29 个包，见第 5 节）
+├── gui/                       # GUI 适配器（嵌套模块 module gide/gui，只读 Gio 预览）
 ├── docs/
-│   ├── DECISIONS/             # ADR-0001 ~ ADR-0011：定位、LSP、远程、插件、自更新
+│   ├── DECISIONS/             # ADR-0001 ~ ADR-0017：定位、LSP、远程、插件、双前端
 │   ├── spec/                  # 远程协议、插件协议、MCP 配置三份规范
 │   ├── EVOLUTION-PLAN-2026-12.md
 │   ├── perf-budgets.json      # 性能预算（报告不阻塞）
@@ -126,6 +131,9 @@ internal/
 ├── app/                       # 通用 Service 生命周期（按注册顺序关闭）
 ├── build/                     # Maven/Gradle 探测、命令构造、执行
 ├── config/                    # Config 模型、JSON Store、迁移/修复、默认值
+├── core/                      # 无头核心（ADR-0014）：TUI/GUI 共享的会话与服务协调
+│   ├── project/               # 项目文件集探测（project.Files / Source）
+│   └── session/               # 会话门面 Host：文件树、文档缓冲、Git/LSP 轮询、诊断缓存
 ├── editor-core/               # 纯编辑逻辑：tree-sitter 高亮、worker、语言映射
 ├── event/                     # 类型化事件总线（发布/订阅/关闭）
 ├── git/                       # go-git 封装：仓库、stash、worktree、提交图
@@ -140,6 +148,7 @@ internal/
 ├── remoteserver/              # gide server：file/git/lsp 远程端点
 ├── runconfig/                 # 项目共享 .gide/run.json
 ├── spring/                    # Spring 项目发现、主类解析、Runner、配置存储
+├── syntax/                    # token 词汇表 + 调色板 spec（无头，ADR-0012）
 ├── ui/                        # tview 组合层：IDE 外壳、面板、动作、模态
 │   ├── editor/                # 编辑器组件（仅有 view.go 直接接触 tview）
 │   ├── filetree/              # 文件树视图
@@ -147,8 +156,14 @@ internal/
 │   ├── console/               # 输出面板
 │   ├── statusbar/             # 状态栏
 │   └── theme/                 # 主题 token 与颜色表
-└── update/                    # 签名清单、下载、校验、原子替换
+├── update/                    # 签名清单、下载、校验、原子替换
+└── viewmodel/                 # 渲染中立契约（纯 DTO，stdlib-only，ADR-0012）
 ```
+
+> `gui/` 是嵌套 Go 模块（`module gide/gui`，`replace gide => ../`），不在主模块
+> `go list ./...` 里，故未列入上面的 `internal/` 树；它只 import `gide/internal/**`
+> 的无头包（`core/session`、`viewmodel`、`editor-core`、`syntax`），不 import
+> `internal/ui/**`、tview、tcell（边界 lint 规则 6/8）。
 
 ---
 
@@ -156,46 +171,50 @@ internal/
 
 | 包 | 源文件 | 源码行 | 测试行 | 核心职责 | 关键类型/入口 |
 |---|---:|---:|---:|---|---|
-| `internal/app` | 1 | 38 | 73 | 服务关闭编排 | `Service`、`Lifecycle`、`NamedService` |
-| `internal/build` | 6 | 657 | 509 | 构建工具探测与执行 | `Tool`、`Builder`、`Detect` |
-| `internal/config` | 1 | 376 | 182 | 配置模型与 JSON 存储 | `Config`、`Store`、`JSONStore` |
-| `internal/editor-core` | 2 | 552 | 124 | 高亮纯逻辑 | `Highlighter`、`HighlightWorker`、`MaxHighlightSize` |
-| `internal/event` | 1 | 163 | 214 | 事件总线 | `Bus`、`EventType`、`Subscribe` |
-| `internal/git` | 5 | 1,797 | 703 | Git 领域服务 | `Service`、`RepositoryStatus`、`StashInfo`、`WorktreeInfo` |
-| `internal/keymap` | 1 | 225 | 86 | 动作与键位 | `Action`、`Binding`、`Resolve` |
-| `internal/lsp` | 11 | 3,304 | 2,622 | LSP 客户端/路由/引导 | `Client`、`Router`、`Runtime`、`JDTLS` |
-| `internal/mcpconfig` | 1 | 173 | 224 | MCP 配置加载 | `Server`、`Load` |
-| `internal/pluginproto` | 1 | 125 | 65 | 插件协议 | `Contribution`、`ExecuteParams`、`ExecuteResult` |
-| `internal/pluginregistry` | 1 | 145 | 112 | 插件注册表 | `Extension`、`Load` |
-| `internal/pluginruntime` | 1 | 479 | 305 | sidecar 运行时 | `Runtime`、`sidecar` |
-| `internal/remote` | 3 | 984 | 323 | 远程客户端 | `Session`、`Client`、`Option` |
-| `internal/remoteproto` | 3 | 366 | 330 | 远程协议 | `Message`、`HandshakeParams`、`Server`、`ResolvePath` |
-| `internal/remoteserver` | 1 | 849 | 0 | 远程服务端 | `Server` |
-| `internal/runconfig` | 1 | 61 | 68 | `.gide/run.json` | `File`、`Load`、`Write` |
-| `internal/spring` | 4 | 1,092 | 814 | Spring 发现/运行 | `Runner`、`RunConfig`、`Discover` |
-| `internal/ui` | 13 | 3,720 | 2,320 | TUI 组合与动作 | `IDE`、`App`、`KeyRouter`、`LanguageServer` |
-| `internal/ui/console` | 1 | 113 | 64 | 输出面板 | `View` |
-| `internal/ui/editor` | 3 | 785 | 330 | 编辑器组件 | `Component`、`Editor`、`View` |
-| `internal/ui/filetree` | 2 | 105 | 61 | 文件树 | `View` |
-| `internal/ui/modal` | 8 | 1,613 | 541 | 模态框集合 | `Presenter`、`QuickPickEntry`、`InitializerCallbacks`、`RunConfigListCallbacks` |
-| `internal/ui/statusbar` | 2 | 116 | 73 | 状态栏 | `View`、`Status` |
-| `internal/ui/theme` | 1 | 113 | 43 | 主题 token | `Theme`、`Token` |
-| `internal/update` | 1 | 347 | 333 | 签名自更新 | `Manifest`、`Release`、`Check`、`Apply` |
-| `cmd/gide` | 7 | 783 | 714 | 进程入口/装配 | `run`、`runServer`、`remoteSession` |
-| `cmd/gide-release` | 1 | 149 | 88 | 发布打包 | `main` |
+| `internal/app` | 1 | 44 | 79 | 服务关闭编排 | `Service`、`Lifecycle`、`NamedService` |
+| `internal/build` | 6 | 744 | 537 | 构建工具探测与执行 | `Tool`、`Builder`、`Detect` |
+| `internal/config` | 1 | 401 | 241 | 配置模型与 JSON 存储 | `Config`、`Store`、`JSONStore` |
+| `internal/core/project` | 1 | 99 | 102 | 项目文件集探测 | `Source`、`Files`、`NewLocalSource` |
+| `internal/core/session` | 12 | 2,381 | 2,091 | 无头会话门面（ADR-0014/0015） | `Host`、`Buffer`、`Documents`、`Revisions`、`Cache`、`GitPoller`、`LSPPoller` |
+| `internal/editor-core` | 3 | 674 | 278 | 高亮纯逻辑 | `Highlighter`、`HighlightWorker`、`MaxHighlightSize` |
+| `internal/event` | 2 | 231 | 345 | 事件总线 | `Bus`、`EventType`、`Subscribe` |
+| `internal/git` | 5 | 1,899 | 755 | Git 领域服务 | `Service`、`RepositoryStatus`、`StashInfo`、`WorktreeInfo` |
+| `internal/keymap` | 1 | 237 | 138 | 动作与键位 | `Action`、`Binding`、`Resolve` |
+| `internal/lsp` | 11 | 3,564 | 2,758 | LSP 客户端/路由/引导 | `Client`、`Router`、`Runtime`、`JDTLS` |
+| `internal/mcpconfig` | 1 | 190 | 240 | MCP 配置加载 | `Server`、`Load` |
+| `internal/pluginproto` | 1 | 145 | 70 | 插件协议 | `Contribution`、`ExecuteParams`、`ExecuteResult` |
+| `internal/pluginregistry` | 1 | 158 | 119 | 插件注册表 | `Extension`、`Load` |
+| `internal/pluginruntime` | 1 | 516 | 328 | sidecar 运行时 | `Runtime`、`sidecar` |
+| `internal/remote` | 3 | 1,084 | 352 | 远程客户端 | `Session`、`Client`、`Option` |
+| `internal/remoteproto` | 4 | 457 | 409 | 远程协议 | `Message`、`HandshakeParams`、`Server`、`ResolvePath` |
+| `internal/remoteserver` | 1 | 902 | 34 | 远程服务端 | `Server` |
+| `internal/runconfig` | 1 | 67 | 73 | `.gide/run.json` | `File`、`Load`、`Write` |
+| `internal/spring` | 4 | 1,165 | 861 | Spring 发现/运行 | `Runner`、`RunConfig`、`Discover` |
+| `internal/syntax` | 2 | 233 | 130 | token 词汇表 + 调色板 spec | `Token`、`Palette`、`Resolve`、`RGBOf` |
+| `internal/ui` | 14 | 4,010 | 2,649 | TUI 组合与动作 | `IDE`、`App`、`KeyRouter`、`LanguageServer` |
+| `internal/ui/console` | 1 | 130 | 70 | 输出面板 | `View` |
+| `internal/ui/editor` | 3 | 840 | 349 | 编辑器组件 | `Component`、`Editor`、`View` |
+| `internal/ui/filetree` | 2 | 120 | 67 | 文件树 | `View` |
+| `internal/ui/modal` | 8 | 1,702 | 573 | 模态框集合 | `Presenter`、`QuickPickEntry`、`InitializerCallbacks`、`RunConfigListCallbacks` |
+| `internal/ui/statusbar` | 2 | 138 | 100 | 状态栏 | `View`、`Status` |
+| `internal/ui/theme` | 1 | 113 | 46 | 主题 token | `Theme`、`Token` |
+| `internal/update` | 1 | 366 | 357 | 签名自更新 | `Manifest`、`Release`、`Check`、`Apply` |
+| `internal/viewmodel` | 2 | 622 | 566 | 渲染中立契约（纯 DTO） | `Frame`、`Status`、`Document`、`Theme`、`Layout` |
+| `cmd/gide` | 7 | 843 | 769 | 进程入口/装配 | `run`、`runServer`、`remoteSession` |
+| `cmd/gide-release` | 1 | 158 | 98 | 发布打包 | `main` |
 
 **规模热点**（按源码行）：
 
-1. `internal/ui`（3,720）
-2. `internal/lsp`（3,304）
-3. `internal/git`（1,797）
-4. `internal/ui/modal`（1,613）
-5. `internal/spring`（1,092）
-6. `internal/remote`（984）
-7. `internal/remoteserver`（849）
-8. `internal/ui/editor`（785）
+1. `internal/ui`（4,010）
+2. `internal/lsp`（3,564）
+3. `internal/core/session`（2,381）
+4. `internal/git`（1,899）
+5. `internal/ui/modal`（1,702）
+6. `internal/spring`（1,165）
+7. `internal/remote`（1,084）
+8. `internal/remoteserver`（902）
 
-`remoteserver` 是唯一没有任何包内测试文件的较大包（849 行）；其行为主要依赖
+`remoteserver` 的包内测试仍很薄（34 行）；其行为主要依赖
 `internal/remote/integration_test.go` 的端到端覆盖。
 
 ---
@@ -212,6 +231,11 @@ flowchart TD
     A --> E[internal/update]
     A --> F[internal/mcpconfig]
     A --> G[internal/pluginruntime]
+
+    B --> S0[internal/core/session<br/>无头会话 Host]
+    S0 --> S1[internal/core/project]
+    S0 --> S2[internal/viewmodel]
+    B --> S2
 
     B --> H[internal/editor-core]
     B --> I[internal/event]
@@ -230,7 +254,8 @@ flowchart TD
     B --> U[internal/ui/statusbar]
     B --> V[internal/ui/theme]
 
-    H --> V
+    H --> SY[internal/syntax]
+    V --> SY
     J --> I
     D --> K
     D --> J
@@ -241,7 +266,16 @@ flowchart TD
 
     G --> Y[internal/pluginregistry]
     G --> Z[internal/pluginproto]
+
+    GUI[gui/<br/>Gio 只读适配器<br/>嵌套模块 gide/gui] --> S0
+    GUI --> S2
+    GUI --> H
+    GUI --> SY
 ```
+
+> `gui/` 是嵌套模块，不在主模块 `go list` 里；它只 import 无头包
+> （`core/session`、`viewmodel`、`editor-core`、`syntax`），不 import
+> `internal/ui/**`、tview、tcell（边界 lint 规则 6/8）。
 
 ### 6.2 硬性依赖规则
 
@@ -252,10 +286,12 @@ flowchart TD
 | tview 耦合只允许出现在 `internal/ui/editor/view.go` | 组件层通过 `Primitive` 别名隔离 |
 | LSP 只作为外部进程，不内嵌实现 | `internal/lsp/client.go` 启动子进程 |
 | 跨包只走导出接口 | `ui.RemoteSession`、`spring.Runner`、`build.Builder` 等接口注入 |
+| `internal/core/**`、`syntax`、`viewmodel` 不得 import `internal/ui/**` | 边界 lint 规则 1/3/5/7/9（`scripts/lint-boundary.sh`） |
+| `gui/` 不得 import `internal/ui/**`、tview、tcell，也不得持有服务/IO | 边界 lint 规则 6/8 |
+| 会话门面必须叫 `Host`（不得 `Core`/`Session`/`Workspace`） | 边界 lint 规则 10 |
 
-**一个值得注意的例外**：`internal/editor-core` 依赖 `internal/ui/theme`（仅使用
-`Token` 字符串词汇表）。这被包注释明确接受，但从严格分层看，核心包反而依赖了
-UI 子包，未来若出现第二个渲染器，主题词汇可能需要上移到独立包。
+> 历史例外（`editor-core` → `ui/theme` 的 Token 词汇表反向依赖）已随 ADR-0012
+> 消除：词汇表上移为独立的 `internal/syntax`，`editor-core` 与 `ui/theme` 都依赖它。
 
 ### 6.3 依赖注入方式
 
@@ -674,7 +710,8 @@ sequenceDiagram
 make build      # 构建 host 平台二进制到 dist/<os>-<arch>/gide
 make test       # go test ./...
 make vet        # go vet ./...
-make check      # test + vet + build（PR 门槛）
+make check      # toolchain + lint + test + vet + build（PR 门槛）
+make check-gui  # gui/ 的 lint + vet + test + build（不并入 check：GUI 需 CGO/GL）
 make smoke      # 构建 + 自动化冒烟（首帧 < 300ms 等）
 make bench      # 性能基准（报告不阻塞）
 make release    # 六平台产物 + SHA256SUMS（需要 runtime.zip）
@@ -694,16 +731,18 @@ make release    # 六平台产物 + SHA256SUMS（需要 runtime.zip）
 
 - `internal/editor-core` 不得 import `tview` / `tcell`；
 - tview 耦合只允许在 `internal/ui/editor/view.go`；
+- `internal/core/**`、`syntax`、`viewmodel` 不得 import `internal/ui/**`；
+- `gui/` 不得 import `internal/ui/**`、tview、tcell，也不得持有服务/IO；
 - 新代码必须自查，PR 模板要求勾选。
 
 ### 10.4 测试分布
 
-- 测试代码约 11.3k 行，覆盖 LSP（2,622）、UI（2,320）、Spring（814）、
-  Git（703）、cmd/gide（714）等；
-- `remoteserver` 无包内测试，依赖 `remote/integration_test.go` 端到端覆盖；
+- 测试代码约 15.6k 行，覆盖 LSP（2,758）、UI（2,649）、core/session（2,091）、
+  viewmodel（566）、Spring（861）、Git（755）、cmd/gide（769）等；
+- `remoteserver` 包内测试仍薄（34 行），主要依赖 `remote/integration_test.go` 端到端覆盖；
 - `ui` 中部分文件（如 `run.go`、`git.go`）以行为测试/集成测试为主，
   单文件覆盖不均衡；
-- 测试重点包括：配置迁移、关闭路径、LSP 路由、插件协议、远程编解码。
+- 测试重点包括：配置迁移、关闭路径、LSP 路由、插件协议、远程编解码、双适配器一致性 golden。
 
 ### 10.5 PR 证据要求
 
@@ -724,38 +763,38 @@ make release    # 六平台产物 + SHA256SUMS（需要 runtime.zip）
 - 二进制体积预算 50 MiB（52,428,800 B）；当前 `gide.exe` 约 28.3 MiB；
 - `dist/windows-amd64` 约 68 MiB 是**打包目录**（含运行时资源），不能直接与
   二进制预算比较；
+- GUI 适配器（`gide-gui`）是独立嵌套模块、独立构建（`make check-gui`），不并入
+  默认 `make build` 的六平台产物与体积门禁（ADR-0012 §3、ADR-0013 §2）；
 - 第三方运行时资源保留各自许可证（JDT-LS EPL 2.0、Spring Boot LS EPL 1.0）。
 
 ---
 
 ## 12. 风险、技术债与不一致（基于代码/配置的观察）
 
-### 12.1 构建工具链版本不一致（高优先级）
+### 12.1 构建工具链版本一致性（已解决，保留记录）
 
 - `go.mod`：`go 1.26.0`，`toolchain go1.27.4`；
-- `Makefile`：`GOTOOLCHAIN=go1.22.12`（`test`/`vet`/`build` 目标均固定）；
-- 本机 `go env GOTOOLCHAIN=auto`，但本地 Go 尝试下载 `go1.27.4` 时网络失败。
+- 曾把 `GOTOOLCHAIN` 钉在 `go1.22.12`，导致本地 `make check` 对每个包报
+  `requires go >= 1.26.0`，而 CI（setup-go 读 go.mod）一直绿，根因难定位。
 
-**影响**：`make check` 在干净环境中可能因 Go 1.22.12 无法满足 `go 1.26.0`
-指令而失败；本机也无法完成构建验证。
-
-**建议**：把 Makefile 的 `GOTOOLCHAIN` 改为与 `go.mod` 一致（或移除固定值，
-交给 `go.mod` 的 `toolchain` 指令），并在 CI 中显式验证 `make check`。
+**处置**：`go.mod` 的 `go`/`toolchain` 指令是唯一真源；Makefile 不再固定
+`GOTOOLCHAIN`，`scripts/check-toolchain.sh`（`make check` 的 `toolchain` 步骤）
+在版本低于 go.mod 要求时给出一条明确的修复提示。
 
 ### 12.2 `ui.IDE` 职责偏重（中优先级）
 
-- `internal/ui/app.go` 约 660 行，集中了布局、动作分发、生命周期、远程状态、
+- `internal/ui/app.go` 约 700 行，集中了布局、动作分发、生命周期、远程状态、
   设置、首次运行、初始文件等职责；
-- `internal/ui/modal` 1,613 行，模态框种类多，存在继续膨胀的风险。
+- `internal/ui/modal` 约 1.7k 行，模态框种类多，存在继续膨胀的风险。
 
 **影响**：新增动作/面板时容易修改组合根，测试隔离成本上升。
 
 **建议**：按动作域拆分（文件、Git、构建/运行、LSP、远程），把 `IDE` 收缩为
 组合与转发；为高频动作建立表驱动测试。
 
-### 12.3 `remoteserver` 缺少包内测试（中优先级）
+### 12.3 `remoteserver` 包内测试偏薄（中优先级）
 
-- 849 行、无 `_test.go`；
+- 902 行、包内测试仅 34 行；
 - 远程协议的错误码、握手顺序、路径沙箱主要依赖集成测试。
 
 **影响**：协议边界条件（越界路径、非法 JSON、版本不匹配、关闭顺序）回归成本高。
@@ -772,14 +811,12 @@ make release    # 六平台产物 + SHA256SUMS（需要 runtime.zip）
 
 **影响**：远程模式不能完全替代本地开发；需要在 UI 上明确禁用/提示不支持的操作。
 
-### 12.5 核心包依赖 UI 主题包（低优先级，架构味道）
+### 12.5 核心包依赖 UI 主题包（已解决，保留记录）
 
-- `internal/editor-core` 包注释声明“唯一 workspace 依赖是 theme Token 词汇表”，
-  但这仍是核心 → UI 子包的反向依赖；
-- 若未来出现第二个渲染器，`theme.Token` 的归属需要重新设计。
+- 曾有 `internal/editor-core` → `internal/ui/theme` 的反向依赖（仅用 Token 词汇表）。
 
-**建议**：把 Token 词汇表上移到独立包（如 `internal/syntax` 或 `internal/theme`），
-让 `editor-core` 与 `ui/theme` 都依赖它。
+**处置**：随 ADR-0012 把词汇表上移为独立的 `internal/syntax`（含调色板 spec），
+`editor-core` 与 `ui/theme` 都依赖它；边界 lint 规则 1/3 强制 `syntax` 无头。
 
 ### 12.6 资源分发与构建耦合（中优先级）
 
@@ -831,13 +868,13 @@ gide update [--check]       # 签名自更新
 | 变量 | 用途 |
 |---|---|
 | `GIDE_RUNTIME_DIR` | 覆盖语言服务器运行时目录 |
-| `GOTOOLCHAIN` | Go 工具链选择（当前 Makefile 固定为 1.22.12，见风险 12.1） |
+| `GOTOOLCHAIN` | Go 工具链选择（唯一真源是 go.mod 的 `go`/`toolchain` 指令；不要固定旧版本，见风险 12.1） |
 
 ### 14.3 关键 ADR
 
 | ADR | 主题 |
 |---|---|
-| ADR-0001 | 终端 TUI 单二进制定位 |
+| ADR-0001 | 终端 TUI 单二进制定位（superseded by ADR-0012） |
 | ADR-0002 | Spring Boot 范围 |
 | ADR-0003 | LSP 外部进程 |
 | ADR-0004 | 2026-12 演进计划 |
@@ -848,6 +885,12 @@ gide update [--check]       # 签名自更新
 | ADR-0009 | MCP 配置注册表 |
 | ADR-0010 | 签名自更新 |
 | ADR-0011 | 进程外插件运行时（P4-2） |
+| ADR-0012 | 双前端定位（无头核心 + TUI/GUI 薄适配器） |
+| ADR-0013 | GUI 工具包选型（Gio v0.10.3） |
+| ADR-0014 | 服务协调下沉 `internal/core/**` |
+| ADR-0015 | GUI 接入真会话 |
+| ADR-0016 | LSP 诊断所有权下沉核心 |
+| ADR-0017 | 状态双轨收敛 |
 
 ### 14.4 规范文档
 
@@ -859,8 +902,9 @@ gide update [--check]       # 签名自更新
 
 ## 15. 一句话总结
 
-Cortado 的结构是“**TUI 组合根 + 可注入服务 + 事件总线 + 外部进程边界**”：
-`internal/ui` 负责把状态映射为终端界面，`editor-core` 保持纯逻辑，
-LSP/插件以独立进程隔离，Git/构建/Spring 作为领域服务被注入。
-当前主要的结构性工作不是增加新层，而是**收敛 `ui.IDE` 的职责、统一构建工具链、
-补齐 `remoteserver` 的边界测试**，并继续用 ADR 与性能预算守住“轻量单二进制”的定位。
+Cortado 的结构是“**无头核心 + 两个薄适配器 + 可注入服务 + 事件总线 + 外部进程边界**”：
+`internal/core/**`（`Host` 门面）持有会话与服务协调，`internal/viewmodel` 是渲染中立
+契约，TUI（`internal/ui`）与 GUI（`gui/`，只读预览）都是只读投影；`editor-core` 保持
+纯逻辑，LSP/插件以独立进程隔离，Git/构建/Spring 作为领域服务被注入。
+当前主要的结构性工作不是增加新层，而是**收敛 `ui.IDE` 的职责、补齐 `remoteserver` 的
+边界测试、把 GUI 从只读预览推进到编辑写回**，并继续用 ADR 与性能预算守住定位。

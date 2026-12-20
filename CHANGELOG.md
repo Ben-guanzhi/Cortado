@@ -71,6 +71,14 @@
   `ui.RemoteSession` 接口注入（无 import 环）
 
 ### Changed
+- 文档与已落地的双前端定位对齐（ADR-0012/0013，纯文档）：两份 README 新增「前端形态」
+  功能行与「GUI 适配器（预览）」小节（`gide-gui` 只读预览、嵌套模块、CGO 依赖、构建方式），
+  路线图同步双前端已落地；`docs/PROJECT-STRUCTURE.md` 基线刷新到当前提交（31 包、
+  `internal/core/**`/`syntax`/`viewmodel`/`gui` 入树、包级规模表与分层图更新、
+  ADR 表补 ADR-0012~0017、移除已解决的 `editor-core`→`theme` 反向依赖与工具链钉版风险）；
+  `RELEASE_CHECKLIST.md` 新增 GUI 适配器条目（独立 `make check-gui`、不并入六平台产物与
+  体积门禁）；演进计划 P0/P4 行标记已交付、P1-2b 标记已落地为 `core/session`、
+  「不做清单」的 GUI 条目注明已被 ADR-0012/0013 修订
 - TUI 状态栏的「修改:N」不再兼职未保存标记（ADR-0015 G5）：`Modified` 只表示
   git 变更文件数，文档脏状态改为独立的 `Dirty`，有未保存改动时渲染 `*`；无仓库时
   TUI 与 GUI 的状态栏都显示 `-`（此前 TUI 把 `-` 当状态存、GUI 留空）

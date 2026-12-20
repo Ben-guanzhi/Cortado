@@ -22,6 +22,7 @@ Cortado 坚持单二进制承诺：一个可执行文件、一个终端、首帧
 | 终端 | 项目根目录启动的集成终端 |
 | 配置 | 主题、按动作的快捷键覆盖、最近项目，JSON 持久化 |
 | 可扩展 | LSP 服务器为外部进程；编辑器纯逻辑收敛在 `internal/editor-core`，UI 收敛在 `ui.App` 之后，为未来的第二渲染绑定留口；MCP 工具注册表 `.gide/mcp.json`（只读，`gide mcp list\|validate`）；进程外插件运行时（P4-2，ADR-0011）：注册表 `.gide/extensions.json` 拉起 stdio JSON-RPC sidecar，向 Search Everywhere 贡献命令（`gide plugin list\|validate`）；Ed25519 签名自更新通道（`gide update [--check]`） |
+| 前端形态 | 无头核心（`internal/core/**` + `internal/viewmodel`）+ 两个薄适配器（ADR-0012/0013）：TUI（`gide`，默认，全功能）与只读 Gio GUI 预览（`gide-gui`，嵌套模块，接真实会话——文件树/文档/视口/状态栏/git 标记；尚无编辑与 LSP 客户端） |
 
 ## 远端开发
 
@@ -32,6 +33,21 @@ v0.1 中 build / run / 新项目仅在本地模式可用（远端模式给提示
 push/pull 等按 minor 版本后续演进。`gide server <root>` 也可独立运行调试协议。
 连接信息记入配置（`remoteProjects`）：最近项目里重开远端项目自动重连；
 服务器中途崩溃时给出提示，Ctrl+Shift+R 重新拉起（同一套适配器透明续用）。
+
+## GUI 适配器（预览）
+
+第二个前端建立在同一套无头核心上（ADR-0012/0013）：`gide-gui` 是 Gio 渲染器，
+经 `internal/viewmodel` 读取 `internal/core/session`——画的是 TUI 看到的同一份
+会话事实，自身不含业务逻辑。它是嵌套 Go 模块（`gui/`），默认 `make build` 不会
+拉入 Gio，CI 也无需 GL 头文件。
+
+当前是**只读预览**：文件树、打开的文档、视口滚动、状态栏（git 分支/ahead/behind/
+变更数、共享 LSP 阶段标签）与树标记。编辑、保存与 LSP 客户端尚未接入。
+
+```sh
+cd gui && go build -o ../dist/gide-gui .   # Windows: gide-gui.exe
+../dist/gide-gui [PROJECT]                 # 需 CGO：MinGW-w64 / X11+Wayland+EGL / Metal
+```
 
 ## 环境要求
 
@@ -69,7 +85,9 @@ watch / push/pull 按信号触发 minor 演进（P4 之后）。
 线协议 v0.1（docs/spec/remote-protocol.md）与 conformance 套件已落地，
 客户端/服务端集成（P3-2）与连接信息/断线重连（P3-3）已交付；MCP 工具注册（P4-3，
 `.gide/mcp.json` 只注册）与签名自更新（P4-1，`gide update`）已交付；
-进程外扩展运行时（P4-2）继续暂缓。
+进程外扩展运行时（P4-2）继续暂缓。双前端改造（无头核心 + TUI/GUI 适配器，
+ADR-0012/0013）已落地：GUI 适配器为只读预览（`gide-gui`）；编辑写回与 GUI
+LSP 客户端属后续阶段。
 
 ## 文档
 

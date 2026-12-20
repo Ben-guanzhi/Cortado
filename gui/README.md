@@ -47,6 +47,10 @@ go build -o ../dist/gide-gui .     # Windows: -o ../dist/gide-gui.exe
 | `session_test.go` | 真会话：真磁盘项目 → 树/打开/窗口/视口夹取/主题/树状态回显/关闭幂等 | 无 |
 | `demo_source_test.go` | 测试夹具 `demoSource`（20 万行假缓冲），仅测试编译 | 无 |
 | `view.go` | 布局、焦点路由、事件排空；持有 `frame viewmodel.Frame`（每帧一次快照） | layout/widget |
+| `git.go` | `gitLocalSource`：`git status --porcelain` shell-out → `session.RepositoryStatus`（lint 规则 8 的唯一 `os/exec` 豁免；GUI 不链接 `internal/git`，但喂同一个会话轮询器，G6） | 只 core/session 类型 + os/exec |
+| `consistency_test.go` | 双适配器一致性 golden（G5/A7）：与 `internal/ui/consistency_test.go` 断言同一份 `internal/viewmodel/testdata/adapters-golden.json` | 无 |
+| `lifecycle_test.go` | 关闭顺序 race（G5/ADR-0015 §6）：两条退出路径并发 `closeSession` 不重复关闭 | 无 |
+| `bench_split_test.go` | 高亮引擎成本基准（4/10/40 行窗口） | 无 |
 | `highlight.go` | 逐 token 着色：`internal/editor-core` 的 tree-sitter 引擎 → `viewmodel.Span`（同一套语法与词汇表，TUI/GUI 不会漂移） | 只 internal/editor-core + syntax |
 | `highlight_test.go` | span 拆分/重组、颜色同源、无语法降级、语言切换重建、缓存不跨文档 | 无 |
 | `keys.go` | 键位 → 视图意图（纯函数） | 无 Gio 之外依赖 |
@@ -58,7 +62,7 @@ go build -o ../dist/gide-gui .     # Windows: -o ../dist/gide-gui.exe
 | `keys_test.go` | 键位表驱动 | 无 |
 | `view_test.go` | 焦点/滚动/IME/树焦点路由（无窗口） | 无 |
 
-## 当前状态（2026-12-18 更新）
+## 当前状态（2026-12-20 更新）
 
 - 已跑通：窗口、`viewmodel.Document` 可视窗口渲染、`viewmodel.Status` 状态栏、
   中文渲染、纵向滚动、键盘导航（↑/↓/PgUp/PgDn/Home/End）、Ctrl+Q 退出、
@@ -85,8 +89,25 @@ go build -o ../dist/gide-gui .     # Windows: -o ../dist/gide-gui.exe
   `Host.SetViewport` 按真实行数夹取后回显。主题/布局/树状态是“适配器写、核心回显”，
   所以每帧快照不会把 F10、Ctrl+B 或树折叠重置掉。`demoSource` 移入
   `demo_source_test.go`，生产路径不再引用。
-- 尚未做（G5）：双适配器一致性 golden、关闭顺序 race、LSP/诊断/编辑写回 GUI
-  （`Frame.Status.LSP`/`Diagnostics` 目前为空；GUI 仍无保存与编辑写回）。
+- 已落地（G5，2026-12-19）：**一致性 golden + 关闭 race**。
+  `consistency_test.go` 与 `internal/ui/consistency_test.go` 断言同一份
+  `internal/viewmodel/testdata/adapters-golden.json`（同一项目/文件、同样的 UTF-16
+  列换算与四级 severity；唯一有意分歧——editor-core 把 Information/Hint 折叠成
+  Warning——由 `TestAdapterSeverityGapIsOnlyInfoAndHint` 钉在一处）。
+  `lifecycle_test.go` 钉住两条退出路径并发 `closeSession` 只跑一次关闭。
+- 已落地（G6，2026-12-19）：**git 状态接会话轮询器**。`git.go` 的
+  `gitLocalSource` shell-out `git status --porcelain=1 --branch`（lint 规则 8 的
+  唯一 `os/exec` 豁免），喂给 `Host` 的同一个 `GitPoller`——状态栏分支/ahead/
+  behind/变更数来自与 TUI 同一份事实，不再是空值。非仓库时返回 nil，
+  Host 报零值 GitStatus 且不起轮询 goroutine。
+- 已落地（G7，2026-12-19）：**LSP 诊断投影通路**。`Frame.Diagnostics`/
+  `Status.LSP` 接通 `Host.LSPDiagnostics()`/`Host.LSPState()`；GUI 尚无 LSP 客户端
+  （`HostOptions.LSP` 为 nil），所以投影的是诚实零值（LSPOff、空诊断），
+  打开文档时经 `SetCurrentDocument` 推送快照供将来判陈旧——接客户端时渲染层零改动。
+- 已落地（G8，2026-12-20）：**状态双轨收敛**。状态栏 LSP 阶段改读共享的
+  `Host.LSPLabel()`（与 TUI 同一拼写：无客户端时 "Java off"），不再各显示一套。
+- 尚未做：编辑写回（保存/撤销）、GUI LSP 客户端注入（投影通路已通，接客户端是
+  后续阶段）；`statusbar.Status` 与 `viewmodel.Status` 的结构统一（G8c）排期外。
 
 ## 逐 token 高亮
 

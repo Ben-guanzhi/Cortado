@@ -31,6 +31,22 @@ gide -version
 GoIDE x.y.z (built YYYY-MM-DDTHH:MM:SSZ)
 ```
 
+## GUI 适配器（gide-gui，预览）
+
+GUI 是独立的嵌套 Go 模块（`gui/`，`module gide/gui`），**不并入**默认 `make build`
+的六平台产物与体积门禁（ADR-0012 §3、ADR-0013 §2）。它依赖 CGO 与系统 GL/EGL，
+因此不进入 `make check`（该目标必须在无 CGO/GL 的机器上可跑），改用独立入口：
+
+```sh
+make check-gui    # gui/ 的 lint + vet + test + build，产物 dist/gide-gui
+cd gui && go build -o ../dist/gide-gui .   # 或手工构建（Windows: gide-gui.exe）
+```
+
+- 每平台需要对应 C 工具链：Windows = MinGW-w64，Linux = X11/Wayland + EGL，macOS = Metal；
+- 当前为**只读预览**（文件树/文档/视口/状态栏/git 标记），无编辑写回与 LSP 客户端；
+- 体积、启动、内存预算按构建目标分账，不与 TUI 共用 `docs/perf-budgets.json` 的口径
+  （ADR-0012 §5）；GUI 预算条目待有 CI 口径的 `scripts/perf` 数据后再登记。
+
 ## 应用内自更新通道（P4-1，ADR-0010）
 
 `gide update` 从发布目录拉取 `manifest.json` + `manifest.sig`（Ed25519 分离

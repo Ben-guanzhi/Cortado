@@ -45,12 +45,12 @@
 
 | # | 改动 | 参照 |
 |---|---|---|
-| P0-1 | 新增 `README.md`（en）+ `README.zh-CN.md`：定位、安装、截图、功能矩阵、路线图 | Winc/OpenIDEA/Lithe |
-| P0-2 | 新增 `AGENTS.md`：AI 协作规则（命名/包边界/测试要求/PR 要求）+ `.agents/skills/`（pr / verify / bench 三个 skill） | Zed/Lithe/OpenIDEA |
-| P0-3 | 新增 `docs/DECISIONS/`：决策记录目录（ADR 格式：日期/背景/决策/被否方案/回滚） | Lithe agent notes |
-| P0-4 | `docs/perf-budgets.json` + `scripts/perf/bench.sh`：基线 = 冷启、首帧、稳态内存、击键延迟、打开 1GB 文件；每次涉及 UI/编辑器/LSP 的 PR 附前后对比 | Winc xtask bench / OpenIDEA budgets |
-| P0-5 | `docs/CONTRIBUTING.md`：含 **PR 证据表**（按改动类型规定证据：UI 截图、性能前后数、LSP 行为、配置迁移） | OpenIDEA |
-| P0-6 | CHANGELOG 保持 Keep a Changelog（已有），补「版本策略」小节 | OpenIDEA |
+| P0-1 ✅ | 新增 `README.md`（en）+ `README.zh-CN.md`：定位、安装、截图、功能矩阵、路线图 | Winc/OpenIDEA/Lithe |
+| P0-2 ✅ | 新增 `AGENTS.md`：AI 协作规则（命名/包边界/测试要求/PR 要求）+ `.agents/skills/`（pr / verify / bench 三个 skill） | Zed/Lithe/OpenIDEA |
+| P0-3 ✅ | 新增 `docs/DECISIONS/`：决策记录目录（ADR 格式：日期/背景/决策/被否方案/回滚） | Lithe agent notes |
+| P0-4 ✅ | `docs/perf-budgets.json` + `scripts/perf/bench.sh`：基线 = 冷启、首帧、稳态内存、击键延迟、打开 1GB 文件；每次涉及 UI/编辑器/LSP 的 PR 附前后对比 | Winc xtask bench / OpenIDEA budgets |
+| P0-5 ✅ | `docs/CONTRIBUTING.md`：含 **PR 证据表**（按改动类型规定证据：UI 截图、性能前后数、LSP 行为、配置迁移） | OpenIDEA |
+| P0-6 ✅ | CHANGELOG 保持 Keep a Changelog（已有），补「版本策略」小节 | OpenIDEA |
 
 **验收**：CI 新增 bench 读预算（不阻塞、只报告）；AGENTS.md 可被新会话直接消费。
 
@@ -59,7 +59,7 @@
 | # | 改动 | 参照 |
 |---|---|---|
 | P1-1 ✅ | LSP 服务器**按需启动**：项目探测到 Java/Spring 才拉起 JDT-LS/Spring-LS，纯 Go/Python 项目零 Java 进程（Lithe 零空闲占用；也是内存承诺 <200MB 的最强保障）。已实现：`internal/lsp.IsJavaProject` 有界探测 + `newLanguageServer` 返回 nil（ADR-0005） | Lithe |
-| P1-2 部分 ✅ | 编辑器内核收敛：`internal/editor-core` 与 tview 视图分离，`internal/ui/editor` 只做渲染映射。高亮引擎与 HighlightWorker 已迁入 `internal/editor-core`（ADR-0006），边界 lint 强制；**文本缓冲/撤销栈提取显式推迟为 P1-2b**（触发条件：第二绑定立项） | Winc winc-core / PROMPTS 原始设想 |
+| P1-2 ✅ | 编辑器内核收敛：`internal/editor-core` 与 tview 视图分离，`internal/ui/editor` 只做渲染映射。高亮引擎与 HighlightWorker 已迁入 `internal/editor-core`（ADR-0006），边界 lint 强制；P1-2b（文本缓冲提取）随第二绑定立项于 2026-12-16 成立，已落地为 `internal/core/session`（`Host` 门面持有缓冲/文档/轮询，ADR-0014/0015） | Winc winc-core / PROMPTS 原始设想 |
 | P1-3 ✅ | 高亮 worker 与 LSP 诊断 worker 的背压与取消路径收口：`HighlightWorker` 的 `Request`/`Stop` 竞态不再 panic（此前 `Stop` 关闭请求通道，并发最后一发就是 send on closed channel；现在只经 `done` 退出，`Request` 前后都 select `done`），单槽背压（最新请求覆盖待处理请求）与「已取消请求不投递」由测试钉住；LSP 诊断轮询的取消路径由 `TestLanguageServerActivationStopsWithUI` / poll 测试覆盖 | Winc（keystroke-to-frame 预算的 Go 侧等价物） |
 
 **验收**：bench 基线全绿；纯 Go 项目运行时零 Java 进程（进程表冒烟）；`internal/editor-core` 无 tview import（go vet / 自定义 lint 检查）。
@@ -107,9 +107,9 @@
 
 | # | 改动 | 触发条件 |
 |---|---|---|
-| P4-1 | 签名应用内自更新（下载 → 校验 → 原子替换） | 用户要求跨平台一键升级的反馈出现 |
-| P4-2 | **进程外扩展**：注册表 + 插件协议版本号 + conformance（本仓内微型 plugin-runtime） | P3 落地后出现真实扩展需求；在此之前不做（避免重蹈 workspace 规则 7 的进程外复杂度） |
-| P4-3 | MCP 配置约定（`.gide/mcp.json`）：只读注册外部 MCP 工具供 AI 助手用，**不引入任何跨仓依赖** | AI 功能需求出现 |
+| P4-1 ✅ | 签名应用内自更新（下载 → 校验 → 原子替换） | 用户要求跨平台一键升级的反馈出现 |
+| P4-2 ✅ | **进程外扩展**：注册表 + 插件协议版本号 + conformance（本仓内微型 plugin-runtime） | P3 落地后出现真实扩展需求；在此之前不做（避免重蹈 workspace 规则 7 的进程外复杂度） |
+| P4-3 ✅ | MCP 配置约定（`.gide/mcp.json`）：只读注册外部 MCP 工具供 AI 助手用，**不引入任何跨仓依赖** | AI 功能需求出现 |
 
 **P4 执行记录（2026-12-08）**：人类确认只做 P4-3 + P4-1，P4-2 暂缓（进程外
 扩展暂不排期）。两项均已交付：P4-3 = `internal/mcpconfig` + `gide mcp list|validate`
@@ -125,7 +125,7 @@
 **不做清单（延续原始硬约束，除非人类另行修订）**：
 - ❌ 索引数据库（结构索引由 LSP 承担）
 - ❌ 调试器（DAP 留作 P3 远端协议的可选能力，不排期）
-- ❌ Web 端 / 多窗口 GUI（保持 TUI 单二进制承诺）
+- ❌ Web 端 / 多窗口 GUI（**2026-12-16 已由 ADR-0012/0013 修订**：引入「无头核心 + TUI/GUI 两个薄适配器」，`gide-gui` 为只读预览；Web 端与多窗口仍不做）
 - ❌ 跨仓依赖（dbcore/host-sdk 等一律 versioned require 之外不引入）
 
 ## 五、迁移步骤（按阶段）

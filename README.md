@@ -24,6 +24,7 @@ one executable, one terminal, startup under 300 ms to the first frame.
 | Terminal | Integrated terminal started at the project root |
 | Configuration | Themes, per-action keymap overrides, recent projects — persisted as JSON |
 | Extensibility | LSP servers are external processes; editor core is a view-free package (`internal/editor-core`) behind the `ui.App` interface for future renderers; MCP tool registry `.gide/mcp.json` (read-only, stdio servers, `gide mcp list\|validate`); process-external plugin runtime (P4-2, ADR-0011): registry `.gide/extensions.json` spawns stdio JSON-RPC sidecars contributing commands to Search Everywhere (`gide plugin list\|validate`); self-update from an Ed25519-signed release channel (`gide update [--check]`) |
+| Frontends | Headless core (`internal/core/**` + `internal/viewmodel`) with two thin adapters (ADR-0012/0013): the TUI (`gide`, default, full feature set) and a read-only Gio GUI preview (`gide-gui`, nested module, real session — file tree, document, viewport, status, git markers; no editing/LSP client yet) |
 
 ## Remote development
 
@@ -41,6 +42,23 @@ process over the newline-delimited JSON-RPC protocol v0.1
   project (recent projects) reconnects to its server automatically. If the
   server dies mid-session the UI shows a notice; Ctrl+Shift+R spawns a fresh
   `gide-server` behind the same adapters (P3-3).
+
+## GUI adapter (preview)
+
+A second frontend sits on the same headless core (ADR-0012/0013): `gide-gui`
+is a Gio renderer that reads `internal/core/session` through `internal/viewmodel`
+— the same session facts the TUI sees, never its own business logic. It is a
+nested Go module (`gui/`), so the default `make build` never pulls Gio in and CI
+needs no GL headers.
+
+It is a **read-only preview**: file tree, open document, viewport scrolling,
+status bar (git branch / ahead / behind / changed, shared LSP phase label) and
+tree markers. Editing, save, and an LSP client are not wired yet.
+
+```sh
+cd gui && go build -o ../dist/gide-gui .   # Windows: gide-gui.exe
+../dist/gide-gui [PROJECT]                 # needs CGO: MinGW-w64 / X11+Wayland+EGL / Metal
+```
 
 ## Requirements
 
@@ -78,7 +96,10 @@ and richer Git UX (P2). Remote development (P3) is in progress: the wire
 protocol v0.1 (docs/spec/remote-protocol.md) with its conformance suite has
 landed, plus connection info and reconnect (P3-3). MCP tool registry (P4-3:
 `.gide/mcp.json`, register-only) and signed self-update (P4-1: `gide update`)
-are delivered; the out-of-process extension runtime (P4-2) stays deferred.
+are delivered; the out-of-process extension runtime (P4-2) stays deferred. The
+dual-frontend work (headless core + TUI/GUI adapters, ADR-0012/0013) has landed:
+the GUI adapter is a read-only preview (`gide-gui`); editing write-back and a
+GUI LSP client are subsequent stages.
 
 ## Documentation
 
