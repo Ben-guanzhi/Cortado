@@ -86,7 +86,7 @@ Cortado/
 ├── internal/                  # 全部实现代码（29 个包，见第 5 节）
 ├── gui/                       # GUI 适配器（嵌套模块 module gide/gui，只读 Gio 预览）
 ├── docs/
-│   ├── DECISIONS/             # ADR-0001 ~ ADR-0017：定位、LSP、远程、插件、双前端
+│   ├── DECISIONS/             # ADR-0001 ~ ADR-0018：定位、LSP、远程、插件、双前端、状态栏
 │   ├── spec/                  # 远程协议、插件协议、MCP 配置三份规范
 │   ├── EVOLUTION-PLAN-2026-12.md
 │   ├── perf-budgets.json      # 性能预算（报告不阻塞）
@@ -891,6 +891,7 @@ gide update [--check]       # 签名自更新
 | ADR-0015 | GUI 接入真会话 |
 | ADR-0016 | LSP 诊断所有权下沉核心 |
 | ADR-0017 | 状态双轨收敛 |
+| ADR-0018 | 状态栏结构统一（G8c，proposed） |
 
 ### 14.4 规范文档
 
