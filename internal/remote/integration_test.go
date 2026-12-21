@@ -166,7 +166,10 @@ func TestRemoteGitRoundtrip(t *testing.T) {
 	if err := service.Stage(ctx, "project", "hello.txt"); err != nil {
 		t.Fatalf("stage: %v", err)
 	}
-	hash, err := service.Commit(ctx, "project", git.CommitOptions{Message: "second"})
+	// Explicit author: CI runners have no global git identity, and
+	// repositoryService.Commit falls back to global config when Author is empty.
+	sig := object.Signature{Name: "Remote Test", Email: "remote@example.com", When: time.Unix(1700000001, 0)}
+	hash, err := service.Commit(ctx, "project", git.CommitOptions{Message: "second", Author: sig})
 	if err != nil {
 		t.Fatalf("commit: %v", err)
 	}
