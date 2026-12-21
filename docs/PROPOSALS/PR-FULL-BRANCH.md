@@ -2,7 +2,7 @@
 
 本分支覆盖 Cortado 演进计划（docs/DECISIONS/0004）自 P2-1 起的全部交付，外加
 「无头核心 + TUI/GUI 双前端」改造（ADR-0012/0013/0014/0015/0016/0017/0018）。
-分支基于 origin/main @ 1555b5a，共 46 个提交、206 个文件、+29880/−1314 行。
+分支基于 origin/main @ 1555b5a，共 52 个提交、208 个文件、+29948/−1315 行。
 
 > 本文是 PR 描述骨架；Draft PR 已经 GitHub API 创建（#1，2026-12-21，
 > `gh pr ready` 由人类在本地验证后执行）。
@@ -135,10 +135,17 @@ cd gui && GOWORK=off go vet ./... && GOWORK=off go test -count=1 ./... && GOWORK
   断言同一份 `internal/viewmodel/testdata/adapters-golden.json`
 - 关闭顺序 race：`gui/lifecycle_test.go`（并发 `closeSession` 只跑一次）
 - LSP 轮询器陈旧判定：`9d450cb` 钉住「无论激活状态都拉取」
-- 远端协议 conformance：`internal/remoteproto` 七项语义（net.Pipe 模拟 server）
+- 远端协议 conformance：`internal/remoteproto` 八项语义（net.Pipe 模拟 server，
+  含悬挂 symlink 逃逸拒绝/放行）
 - 插件运行时 conformance：八场景（握手/版本不符/垃圾进程/死亡摘除/非法贡献/
   多插件隔离/输出截断/优雅关闭）
 - 真实进程 E2E：`gide update` 真实 apply 二进制；插件真 spawn sidecar 跑完整链路
+- CI-only 失败修复（-race 两包 + 测试环境三处）：pluginruntime / ui reconnect
+  竞态修复（6396d3a）；`D:/tmp` 调试写文件删除、`MkdirAll` 补 plugins 目录、
+  remote 集成测试显式 commit author（CI runner 无全局 git 身份）
+- 安全加固：`remoteproto.ResolvePath` 悬挂 symlink 逃逸检查（EvalSymlinks 对
+  dangling link 失败即逃逸向量，改按 link target 做包含性检查，
+  `dangling_test.go` 钉住逃逸拒绝/内部放行）
 
 ## 决策
 
