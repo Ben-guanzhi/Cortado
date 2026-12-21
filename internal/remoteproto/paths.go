@@ -16,7 +16,8 @@ import (
 //     absolute paths outside the root are rejected even before any file is
 //     touched;
 //   - when the target exists, symlinks are resolved and the resolved target
-//     must still be inside the root.
+//     must still be inside the root; dangling symlinks are checked against
+//     their link target too, since the OS resolves the link on write/read.
 //
 // The returned path is safe to hand to file operations on behalf of the
 // protocol client.
