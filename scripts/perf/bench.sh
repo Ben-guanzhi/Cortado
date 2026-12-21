@@ -55,14 +55,28 @@ size=$(wc -c < "$BINARY")
 check "binary-size" "$size" "$(get_num binary-size value)"
 
 # 3. Cold start (process boot via -version, median of 10).
+# Timing uses the shell's own `date +%s%N` rather than perl's system(): on
+# Windows git-bash, MSYS perl's system() fails to actually exec the binary
+# when invoked from a POSIX sh script (rc=256, ~0 ms measured), collapsing
+# the metric to noise. `date +%s%N` works on both Linux (GNU coreutils) and
+# MSYS, and measures the real process spawn + boot. The binary path is
+# normalized to a forward-slash absolute form when cygpath is available, so
+# the OS can resolve it regardless of how ROOT was derived.
 printf '[3/5] cold start\n'
-if command -v perl >/dev/null 2>&1; then
+if command -v date >/dev/null 2>&1 && date +%s%N >/dev/null 2>&1; then
+  BIN="$BINARY"
+  if command -v cygpath >/dev/null 2>&1; then
+    ABS="$(CDPATH= cd -- "$(dirname -- "$BINARY")" && pwd)/$(basename -- "$BINARY")"
+    BIN=$(cygpath -m "$ABS" 2>/dev/null || printf '%s' "$BINARY")
+  fi
   times=$ROOT/.bench-times
   : > "$times"
   i=0
   while [ "$i" -lt 10 ]; do
-    perl -MTime::HiRes=time -e 'my $t0=time(); system(@ARGV); printf "%.0f\n", (time()-$t0)*1000' \
-      "$BINARY" -version >> "$times"
+    t0=$(date +%s%N)
+    "$BIN" -version >/dev/null 2>&1
+    t1=$(date +%s%N)
+    printf '%s\n' $(( (t1 - t0) / 1000000 )) >> "$times"
     i=$((i+1))
   done
   cold=$(median "$times")
