@@ -128,6 +128,14 @@ cd gui && GOWORK=off go vet ./... && GOWORK=off go test -count=1 ./... && GOWORK
 > 双前端核心下沉未引入可测的冷启回退。二进制 +6.6% 来自 `internal/core/**`、
 > `internal/viewmodel`、`gui/` 嵌套模块与 tree-sitter 语法资源，远低于 50 MiB 门禁。
 > 预算未上调、场景未删除（宪法第 6 条）。
+>
+> **bench 测量修正（6b9ca04）**：原 `bench.sh` 用 MSYS perl 的 `system()` 计时，
+> 在 Windows git-bash 的 POSIX sh 脚本下 perl 无法真正 exec 二进制（rc=256，
+> 测得 ~0 ms），冷启动被低估为 8–14 ms 噪声。改用 shell 内建 `date +%s%N`
+> 计时（Linux GNU coreutils 与 MSYS 均可用）后，测得真实中位数 ~108–112 ms，
+> 与上表 110/109 ms 一致。**该值略超 ≤100 ms 预算属既有基线**（origin/main
+> 同为 ~110 ms），非本分支引入的回归；预算值未上调（宪法第 6 条），WARN
+> 在此如实记录。稳态内存仍 SKIP（需 Linux `/usr/bin/time -v` + pty）。
 
 ### 其它证据
 
