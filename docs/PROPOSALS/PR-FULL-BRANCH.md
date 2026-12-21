@@ -1,8 +1,8 @@
 类型：feat（演进计划 P1–P4 全量交付 + 双前端改造，单 PR 汇总长分支）
 
 本分支覆盖 Cortado 演进计划（docs/DECISIONS/0004）自 P2-1 起的全部交付，外加
-「无头核心 + TUI/GUI 双前端」改造（ADR-0012/0013/0014/0015/0016/0017）。
-分支基于 main @ 863f065，共 35 个提交、184 个文件、+27491/−738 行。
+「无头核心 + TUI/GUI 双前端」改造（ADR-0012/0013/0014/0015/0016/0017/0018）。
+分支基于 main @ 863f065，共 39 个提交、187 个文件、+27929/−778 行。
 
 > 本文是 PR 描述骨架，供 `gh pr create --draft` 使用；提交与开 PR 由人类执行
 > （gh 不在本机，API token 已失效）。
@@ -94,6 +94,9 @@ build tag。不做 Web 端、不做索引数据库、不做调试器。
 - **状态双轨收敛**（ADR-0017，G8，2796d67）：LSP 阶段展示拼写统一为
   `Host.LSPLabel()`（无 server 为 "Java off"）；TUI 状态栏 git 计数改直读
   `Host.GitStatus()` 投影；修掉 TUI "Failed"/GUI "failed"、"Java off"/"off" 漂移
+- **状态栏结构统一**（ADR-0018，G8c，6d82c64）：`statusbar.Status` 退化为
+  `viewmodel.Status` 的类型别名，同字段双结构消失；`Notice`→`Message`、
+  `LSP string`→`LSPLabel`/`LSPState` 归一；渲染逐字节不变（纯重构）
 - **工具链守卫 + 边界规则**（1a60074）：`scripts/check-toolchain.sh`（go.mod 是
   工具链单一真源）；`lint-boundary.sh` 扩到 10 条规则
 - **文档同步**（e0a38db）：README（双语）/ PROJECT-STRUCTURE / RELEASE_CHECKLIST /
@@ -154,6 +157,7 @@ cd gui && GOWORK=off go vet ./... && GOWORK=off go test -count=1 ./... && GOWORK
 - ADR-0015 GUI 真会话（G0–G8 执行记录）
 - ADR-0016 LSP 所有权下沉（G7）
 - ADR-0017 状态双轨收敛（G8）
+- ADR-0018 状态栏结构统一（G8c；类型别名 + `Notice`→`Message` + `LSPLabel` 归一）
 
 ## 证据表
 
@@ -176,7 +180,7 @@ cd gui && GOWORK=off go vet ./... && GOWORK=off go test -count=1 ./... && GOWORK
 
 ## 备注
 
-- 分支领先 origin 15 提交、领先 main 35 提交；push 与 `gh pr create --draft` 由人类执行
+- 分支领先 origin 19 提交、领先 main 39 提交；push 与 `gh pr create --draft` 由人类执行
 - GUI 为只读预览（文件树/文档/视口/状态栏/git 标记），尚无编辑写回与 LSP 客户端注入
   （投影通路已通，接客户端是后续独立阶段）
 - P4-2 远端模式插件加载为已知限制，留待协议 v0.2+

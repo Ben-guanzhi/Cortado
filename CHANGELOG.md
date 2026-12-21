@@ -71,6 +71,10 @@
   `ui.RemoteSession` 接口注入（无 import 环）
 
 ### Changed
+- 状态栏结构统一（ADR-0018 G8c，无用户可见变化）：`statusbar.Status` 退化为
+  `viewmodel.Status` 的类型别名，同字段双结构消失——契约加字段状态栏自动可见，
+  TUI 无法再在状态形状上与 GUI 分叉；`Notice`→`Message`、LSP 展示文本归一为
+  `LSPLabel`（粗枚举 `LSPState` 保留为分支值），状态栏渲染输出逐字节不变
 - 文档与已落地的双前端定位对齐（ADR-0012/0013，纯文档）：两份 README 新增「前端形态」
   功能行与「GUI 适配器（预览）」小节（`gide-gui` 只读预览、嵌套模块、CGO 依赖、构建方式），
   路线图同步双前端已落地；`docs/PROJECT-STRUCTURE.md` 基线刷新到当前提交（31 包、
