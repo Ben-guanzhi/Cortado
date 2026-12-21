@@ -342,4 +342,3 @@ func TestHostLSPOffIsHonest(t *testing.T) {
 		t.Fatalf("StartLSPPoller with no LSP: %v", err)
 	}
 }
-
