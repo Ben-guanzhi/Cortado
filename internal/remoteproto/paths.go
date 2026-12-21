@@ -3,6 +3,7 @@ package remoteproto
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -36,12 +37,25 @@ func ResolvePath(root, path string) (string, error) {
 		return "", fmt.Errorf("path %q escapes project root %q", path, root)
 	}
 	// Re-check with symlinks resolved when the target exists, so a symlink
-	// pointing outside the root is caught too.
+	// pointing outside the root is caught too. EvalSymlinks fails on
+	// dangling links (their target does not exist), which is exactly an
+	// escape vector: the OS resolves the link on write/read. Check the
+	// dangling link's target for containment.
 	if resolved, err := filepath.EvalSymlinks(target); err == nil {
 		if !inside(rootResolved, resolved) {
 			return "", fmt.Errorf("path %q (via symlink) escapes project root %q", path, root)
 		}
 		target = resolved
+	} else if os.IsNotExist(err) {
+		if linkTarget, lerr := os.Readlink(target); lerr == nil {
+			if !filepath.IsAbs(linkTarget) {
+				linkTarget = filepath.Join(filepath.Dir(target), linkTarget)
+			}
+			linkTarget = filepath.Clean(linkTarget)
+			if !inside(rootResolved, linkTarget) {
+				return "", fmt.Errorf("path %q (dangling symlink) escapes project root %q", path, root)
+			}
+		}
 	}
 	return target, nil
 }
