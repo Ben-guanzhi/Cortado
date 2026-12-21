@@ -180,7 +180,7 @@ cd gui && GOWORK=off go vet ./... && GOWORK=off go test -count=1 ./... && GOWORK
 
 ## 备注
 
-- 分支领先 origin 19 提交、领先 main 39 提交；push 与 `gh pr create --draft` 由人类执行
+- 分支已推送（2026-12-21，领先 origin 0、领先 main 41 提交）；`gh pr create --draft` 由人类执行
 - GUI 为只读预览（文件树/文档/视口/状态栏/git 标记），尚无编辑写回与 LSP 客户端注入
   （投影通路已通，接客户端是后续独立阶段）
 - P4-2 远端模式插件加载为已知限制，留待协议 v0.2+
