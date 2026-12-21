@@ -891,7 +891,7 @@ gide update [--check]       # 签名自更新
 | ADR-0015 | GUI 接入真会话 |
 | ADR-0016 | LSP 诊断所有权下沉核心 |
 | ADR-0017 | 状态双轨收敛 |
-| ADR-0018 | 状态栏结构统一（G8c，proposed） |
+| ADR-0018 | 状态栏结构统一（G8c，implemented） |
 
 ### 14.4 规范文档
 
