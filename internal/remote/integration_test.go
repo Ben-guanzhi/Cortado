@@ -193,7 +193,10 @@ func TestRemoteGitRoundtrip(t *testing.T) {
 	if err := service.Stage(ctx, "project", "hello.txt"); err != nil {
 		t.Fatalf("stage again: %v", err)
 	}
-	if _, err := service.Stash(ctx, "project", git.StashOptions{}); err != nil {
+	// Explicit author: CI runners have no global git identity, and
+	// stashIdentity falls back to global config when Author is empty.
+	stashSig := object.Signature{Name: "Remote Test", Email: "remote@example.com", When: time.Unix(1700000002, 0)}
+	if _, err := service.Stash(ctx, "project", git.StashOptions{Author: stashSig}); err != nil {
 		t.Fatalf("stash: %v", err)
 	}
 	stashes, err := service.Stashes(ctx, "project")
