@@ -1,6 +1,6 @@
 # ADR-0017：状态双轨收敛（G8）
 
-- 状态：proposed（AI 起草，待人类批准方向）
+- 状态：implemented（G8a/G8b 2026-12-20；G8c 2026-12-21，见 ADR-0018 执行记录）
 - 日期：2026-12-20
 - 决策者：AI 起草；人类批准方向（参照 ADR-0014/0016「AI 起草、人类批准方向」先例）
 - 涉及层级：L2 契约（`internal/viewmodel`）、L3 宿主适配（`internal/ui`、`gui/`）
@@ -121,4 +121,4 @@ G6/G7 下沉的是**事实所有权**（轮询、缓存、陈旧判定），而*
   - `applyGitStatus` 状态栏四字段（Branch/Modified/Ahead/Behind）改读
     `host.GitStatus()` 投影；`git.RepositoryStatus` 仅用于树文件列表与冲突检测。
     无 Host 时（理论上不存在）回退事件 payload。事件契约不变。
-- [ ] G8c 结构统一（本轮排期外，另行评估）
+- [x] G8c 结构统一（2026-12-21 落地；裁定与执行记录见 ADR-0018）
