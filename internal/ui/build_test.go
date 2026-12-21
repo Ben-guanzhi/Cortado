@@ -132,7 +132,7 @@ func TestIDEBuildCancellationDoesNotExitUI(t *testing.T) {
 func TestIDEBuildReportsMissingTool(t *testing.T) {
 	ide := newIDE("spring-app", event.New(1), tview.NewApplication(), WithBuilder(nil, t.TempDir(), errors.New("install Maven")))
 	ide.startBuild(false)
-	if ide.statusState.Notice != "install Maven" || ide.buildBusy {
+	if ide.statusState.Message != "install Maven" || ide.buildBusy {
 		t.Fatalf("status = %#v, busy = %v", ide.statusState, ide.buildBusy)
 	}
 }

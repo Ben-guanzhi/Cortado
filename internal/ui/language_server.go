@@ -10,6 +10,7 @@ import (
 	"gide/internal/lsp"
 	"gide/internal/ui/editor"
 	"gide/internal/ui/modal"
+	"gide/internal/viewmodel"
 )
 
 // G7 (ADR-0016): the adapter no longer owns a diagnostics poll loop. The Host's
@@ -84,8 +85,30 @@ func (a *IDE) applyLSPState(state lsp.ActivationState) {
 	// mirror supplies the Host's current state. Reading the poller's cached label
 	// here instead would show the stale initial phase the instant activation fails,
 	// before the poller's first tick observes it.
-	a.statusState.LSP = session.ActivationLabel(state)
+	//
+	// G8c (ADR-0018): statusbar.Status is now viewmodel.Status, so the fine label
+	// goes in LSPLabel (what the bar prints) and the coarse phase in LSP (the
+	// branch value). Both are derived from the same authoritative state, so the
+	// display and the branch never disagree.
+	a.statusState.LSPLabel = session.ActivationLabel(state)
+	a.statusState.LSP = lspStateOf(state)
 	a.status.SetStatus(a.statusState)
+}
+
+// lspStateOf maps a fine activation state to the coarse viewmodel.LSPState the
+// status bar branches on. It mirrors Host.LSPState so the TUI and the GUI agree;
+// the Host owns the same mapping for its own read surface.
+func lspStateOf(state lsp.ActivationState) viewmodel.LSPState {
+	switch state {
+	case lsp.Ready:
+		return viewmodel.LSPReady
+	case lsp.Failed:
+		return viewmodel.LSPFailed
+	case lsp.NotChecked:
+		return viewmodel.LSPOff
+	default:
+		return viewmodel.LSPActivating
+	}
 }
 
 // activationLabel is the adapter's local name for the shared wording (ADR-0014

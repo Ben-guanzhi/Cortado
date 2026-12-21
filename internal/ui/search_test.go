@@ -148,7 +148,7 @@ func TestSearchEverywhereRequiresProjectRoot(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	waitForState(t, ide, func() bool { return ide.statusState.Notice != "" })
+	waitForState(t, ide, func() bool { return ide.statusState.Message != "" })
 	cancel()
 	<-result
 }
@@ -172,8 +172,8 @@ func TestSearchEverywhereShowsModalForJavaProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForState(t, ide, func() bool { return ide.presenter.IsActive() })
-	if ide.statusState.Notice != "" {
-		t.Fatalf("unexpected notice: %q", ide.statusState.Notice)
+	if ide.statusState.Message != "" {
+		t.Fatalf("unexpected notice: %q", ide.statusState.Message)
 	}
 	if err := ide.terminal.queueUpdate(ctx, func() { ide.presenter.Close() }); err != nil {
 		t.Fatal(err)

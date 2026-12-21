@@ -32,13 +32,13 @@ func TestRefreshRemoteStateAfterReconnect(t *testing.T) {
 
 	// Simulate the disconnect window end: stale notice must be replaced.
 	ide.setNotice(errors.New("remote server disconnected — Ctrl+Shift+R reconnects"))
-	if ide.statusState.Notice == "" {
+	if ide.statusState.Message == "" {
 		t.Fatal("stale notice was not installed")
 	}
 
 	ide.refreshRemoteState(ctx)
 	waitForState(t, ide, func() bool {
-		return ide.statusState.Notice == "" && ide.statusState.Modified == 1
+		return ide.statusState.Message == "" && ide.statusState.Modified == 1
 	})
 	if ide.statusState.Branch == "" {
 		t.Fatalf("branch not refreshed after reconnect: %+v", ide.statusState)

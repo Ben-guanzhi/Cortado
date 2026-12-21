@@ -96,8 +96,8 @@ func TestIDERecentProjectsAndInvalidKeymapFallback(t *testing.T) {
 	result := make(chan error, 1)
 	go func() { result <- ide.Run(ctx) }()
 	waitForRunning(t, ide.terminal)
-	if !strings.Contains(ide.statusState.Notice, "using defaults") {
-		t.Fatalf("notice = %q", ide.statusState.Notice)
+	if !strings.Contains(ide.statusState.Message, "using defaults") {
+		t.Fatalf("notice = %q", ide.statusState.Message)
 	}
 	screen.InjectKey(tcell.KeyCtrlO, 0, tcell.ModNone)
 	waitForState(t, ide, func() bool { return ide.presenter.IsActive() })

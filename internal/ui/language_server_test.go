@@ -36,7 +36,9 @@ func TestLanguageServerFailureUpdatesStatusAndShowsDetails(t *testing.T) {
 	waitForRunning(t, ide.terminal)
 
 	waitForState(t, ide, func() bool { return ide.presenter.IsActive() })
-	if ide.statusState.LSP != "Failed" || ide.statusState.Notice == "" {
+	// G8c (ADR-0018): the fine display spelling is LSPLabel; LSP is the coarse
+	// phase (Failed here).
+	if ide.statusState.LSPLabel != "Failed" || ide.statusState.Message == "" {
 		t.Fatalf("status = %#v", ide.statusState)
 	}
 	screen.InjectKey(tcell.KeyEscape, 0, tcell.ModNone)
@@ -69,7 +71,7 @@ func TestLanguageServerPollsActivationAndDiagnostics(t *testing.T) {
 	result := make(chan error, 1)
 	go func() { result <- ide.Run(ctx) }()
 	waitForRunning(t, ide.terminal)
-	waitForState(t, ide, func() bool { return ide.statusState.LSP == "Importing workspace" })
+	waitForState(t, ide, func() bool { return ide.statusState.LSPLabel == "Importing workspace" })
 
 	path := filepath.Join(t.TempDir(), "Demo.java")
 	if err := os.WriteFile(path, []byte("class Demo {}\n"), 0o644); err != nil {
@@ -87,7 +89,7 @@ func TestLanguageServerPollsActivationAndDiagnostics(t *testing.T) {
 		Severity: protocol.DiagnosticSeverityError,
 		Message:  "unexpected token",
 	}})
-	waitForState(t, ide, func() bool { return ide.statusState.Notice == "unexpected token" })
+	waitForState(t, ide, func() bool { return ide.statusState.Message == "unexpected token" })
 	for len(server.diagnosticCalls) > 0 {
 		<-server.diagnosticCalls
 	}
@@ -105,16 +107,16 @@ func TestLanguageServerPollsActivationAndDiagnostics(t *testing.T) {
 			t.Fatal("diagnostic cache was not polled after editing")
 		}
 	}
-	waitForState(t, ide, func() bool { return ide.statusState.Notice == "" })
+	waitForState(t, ide, func() bool { return ide.statusState.Message == "" })
 	server.setDiagnostics(protocol.DocumentURI(uri.File(path)), []protocol.Diagnostic{{
 		Range:    protocol.Range{Start: protocol.Position{Line: 0, Character: 2}},
 		Severity: protocol.DiagnosticSeverityError,
 		Message:  "updated diagnostic",
 	}})
-	waitForState(t, ide, func() bool { return ide.statusState.Notice == "updated diagnostic" })
+	waitForState(t, ide, func() bool { return ide.statusState.Message == "updated diagnostic" })
 
 	close(release)
-	waitForState(t, ide, func() bool { return ide.statusState.LSP == "Ready" })
+	waitForState(t, ide, func() bool { return ide.statusState.LSPLabel == "Ready" })
 	cancel()
 	if err := receiveResult(t, result); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run() error = %v", err)

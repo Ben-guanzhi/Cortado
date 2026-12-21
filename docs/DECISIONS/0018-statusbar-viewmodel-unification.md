@@ -1,6 +1,6 @@
 # ADR-0018：状态栏结构统一（G8c）
 
-- 状态：proposed（AI 起草，待人类批准方向）
+- 状态：accepted（人类批准「继续」）并已实施（2026-12-21，见 §执行记录）
 - 日期：2026-12-21
 - 决策者：AI 起草；人类批准方向（参照 ADR-0014/0016/0017「AI 起草、人类批准方向」先例）
 - 涉及层级：L3 宿主适配（`internal/ui/statusbar`、`internal/ui`）；L2 契约（`internal/viewmodel`，只读消费，不改）
@@ -130,6 +130,48 @@ G8a/G8b 之后，两个 struct **装的数值已经一致**（都源自 Host 投
 
 ## 执行记录
 
-- [ ] G8c-1 嵌入与改名（待人类批准）
-- [ ] G8c-2 LSP 字段归一（待人类批准）
-- [ ] G8c-3 写入点与测试迁移（待人类批准）
+人类批准后实施（2026-12-21）。三步合并为一次提交（结构统一是单一内聚改动，
+分三个提交会留下编译不过的中间态）。
+
+- [x] G8c-1 统一与改名
+  - **实现时候选定为类型别名**（ADR §被否方案候选 2）：G8c-2 删掉 `LSP string`
+    后，`statusbar.Status` 与 `viewmodel.Status` 字段完全一致，故
+    `type Status = viewmodel.Status`（别名）是「单一 struct」的最诚实形态，且
+    TUI 全部 `Status{...}` 字面量与 `statusbar.Status` 引用零改动。被否的是
+    「删类型、TUI 代码裸写 `viewmodel.Status`」——别名保留 `statusbar.Status`
+    作为 TUI 的本地词汇。
+  - `Notice`→`Message` 机械替换：`statusbar/view.go`、`app.go`、`git.go`、`run.go`
+    及 7 个测试文件（`setNotice`/`setGitNotice` 是方法名，未动）。
+- [x] G8c-2 LSP 字段归一
+  - 删 `statusbar.Status.LSP string`（别名后由 `viewmodel.Status.LSP LSPState`
+    承接）。状态栏 LSP 段改渲染 `LSPLabel`（`view.go` 的 `SetStatus` 与 `New()`）。
+  - **对 ADR 原稿的一处修正**：原稿写「分支判断改读 `LSPState` 枚举」。实测
+    `stateColor`/`stateLabel` 对**每一种** `ActivationLabel` 措辞的映射，与从粗枚举
+    分支完全一致（Ready→success、Failed→error、Checking/Starting/Importing/
+    Activating→warning、off/not-connected→error），故直接从 `LSPLabel` 渲染即
+    **行为不变**，无需在渲染层再分支；粗枚举 `LSP` 保留为契约的分支值（TUI 写入、
+    测试断言），渲染不消费。
+  - TUI 写入点同时填两字段：`applyLSPState` 设 `LSPLabel`（细标签）+ `LSP`
+    （`lspStateOf` 粗枚举，镜像 `Host.LSPState`）；`app.go` 初始读
+    `host.LSPLabel()` + `host.LSPState()`。G8a 的「读权威状态而非轮询缓存」修复
+    保留——`applyLSPState` 仍收权威 `state`。
+- [x] G8c-3 写入点与测试迁移
+  - `app.go` 初始字面量 `LSP: "Not connected"`→`LSPLabel: "Not connected"`（展示
+    文本归 LSPLabel）。
+  - 测试：`statusbar/view_test.go` 的 `LSP: "Ready"`→`LSPLabel: "Ready"`；
+    `app_test.go` 改断 `LSPLabel == "Java off"` 且 `LSP == viewmodel.LSPOff`；
+    `language_server_test.go` 三处细标签断言改读 `LSPLabel`。
+  - `internal/viewmodel` 与事件契约零改动；GUI 生产代码零改动。
+
+### 验证（2026-12-21，本机 Windows）
+
+```
+./scripts/lint-boundary.sh                     # boundary lint: ok
+GOWORK=off go vet ./...                        # exit 0
+GOWORK=off go build ./...                      # exit 0
+GOWORK=off go test -count=1 -timeout 300s ./...  # 31 包全部 ok
+cd gui && GOWORK=off go vet ./... && GOWORK=off go test -count=1 ./...  # gui 全绿
+```
+
+行为不变声明：状态栏渲染输出与 G8b 逐字节一致（LSP 段的措辞与颜色映射不变，
+`Notice`→`Message` 仅改字段名不改渲染）；无用户可见变化。

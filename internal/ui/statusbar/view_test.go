@@ -16,9 +16,10 @@ func TestSetStatus(t *testing.T) {
 		Modified: 3,
 		Line:     12,
 		Column:   8,
-		LSP:      "Ready",
+		// G8c (ADR-0018): the bar renders the LSP segment from LSPLabel.
+		LSPLabel: "Ready",
 		Build:    "Idle",
-		Notice:   "Saved",
+		Message:  "Saved",
 	})
 	got := bar.text.GetText(false)
 	for _, want := range []string{
@@ -63,7 +64,7 @@ func TestStateIndicators(t *testing.T) {
 
 func TestSetStatusEscapesUserTextAndDefaults(t *testing.T) {
 	bar := New().(*view)
-	bar.SetStatus(Status{Branch: "main[red]", Notice: "bad[blue]"})
+	bar.SetStatus(Status{Branch: "main[red]", Message: "bad[blue]"})
 	got := bar.text.GetText(false)
 	if !strings.Contains(got, "分支:"+tview.Escape("main[red]")) {
 		t.Fatalf("branch was not escaped: %q", got)

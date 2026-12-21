@@ -154,7 +154,7 @@ func (a *IDE) showRun() {
 		return
 	}
 	a.runStarting = true
-	a.statusState.Notice = "Discovering Spring Boot main class..."
+	a.statusState.Message = "Discovering Spring Boot main class..."
 	a.status.SetStatus(a.statusState)
 	source := a.runOptions.symbols
 	if source == nil && a.languageServer != nil {

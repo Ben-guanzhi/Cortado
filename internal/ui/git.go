@@ -512,7 +512,7 @@ func (a *IDE) finishGitTask(operation string, err error) {
 }
 
 func (a *IDE) setGitNoticeNow(message string) {
-	a.statusState.Notice = message
+	a.statusState.Message = message
 	a.status.SetStatus(a.statusState)
 }
 

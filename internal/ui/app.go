@@ -116,7 +116,10 @@ func newIDE(projectName string, bus *event.Bus, application *tview.Application, 
 			Modified: 0,
 			Line:     1,
 			Column:   1,
-			LSP:      "Not connected",
+			// G8c (ADR-0018): statusbar.Status is viewmodel.Status. "Not connected"
+			// is display text, so it belongs in LSPLabel; the coarse LSP enum is
+			// set from the Host below (app.go, after the Host is constructed).
+			LSPLabel: "Not connected",
 			Build:    "Idle",
 			Run:      "STOPPED",
 		},
@@ -126,16 +129,16 @@ func newIDE(projectName string, bus *event.Bus, application *tview.Application, 
 	}
 	ide.colors = theme.Default()
 	if err := ide.router.SetBindings(ide.settingsOptions.config.Keymap); err != nil {
-		ide.statusState.Notice = fmt.Sprintf("Invalid keymap, using defaults: %v", err)
+		ide.statusState.Message = fmt.Sprintf("Invalid keymap, using defaults: %v", err)
 	}
 	colors, err := theme.Resolve(ide.settingsOptions.config.Theme, ide.settingsOptions.config.ThemeColors)
 	if err == nil {
 		ide.colors = colors
 	} else {
-		ide.statusState.Notice = fmt.Sprintf("Invalid theme, using Dark: %v", err)
+		ide.statusState.Message = fmt.Sprintf("Invalid theme, using Dark: %v", err)
 	}
 	if ide.settingsOptions.err != nil {
-		ide.statusState.Notice = fmt.Sprintf("Configuration defaults loaded: %v", ide.settingsOptions.err)
+		ide.statusState.Message = fmt.Sprintf("Configuration defaults loaded: %v", ide.settingsOptions.err)
 	}
 	// The session owns the document text from here on (ADR-0015 G3): the editor
 	// component is a view of the host's buffer, so Open/Save/Discard go through the
@@ -161,7 +164,10 @@ func newIDE(projectName string, bus *event.Bus, application *tview.Application, 
 	// G8a (ADR-0017): the initial status reads the Host's shared LSP label, the same
 	// spelling applyLSPState and the GUI use, so the first frame never shows a
 	// different LSP phase than the mirror paints moments later.
-	ide.statusState.LSP = ide.host.LSPLabel()
+	// G8c (ADR-0018): the label is display text (LSPLabel); the coarse phase the
+	// renderers branch on comes from the Host's own mapping (LSP).
+	ide.statusState.LSPLabel = ide.host.LSPLabel()
+	ide.statusState.LSP = ide.host.LSPState()
 	ide.setEditor(ide.newEditor())
 	ide.status = statusbar.New()
 	ide.runConsole = console.New(console.DefaultCapacity)
@@ -343,7 +349,7 @@ func (a *IDE) routeInput(key *tcell.EventKey) *tcell.EventKey {
 		if a.runActive() || a.buildBusy {
 			routed, err := a.router.Route(a.inputCtx, key)
 			if err != nil {
-				a.statusState.Notice = err.Error()
+				a.statusState.Message = err.Error()
 				a.status.SetStatus(a.statusState)
 			}
 			return routed
@@ -356,7 +362,7 @@ func (a *IDE) routeInput(key *tcell.EventKey) *tcell.EventKey {
 	}
 	routed, err := a.router.Route(a.inputCtx, key)
 	if err != nil {
-		a.statusState.Notice = err.Error()
+		a.statusState.Message = err.Error()
 		a.status.SetStatus(a.statusState)
 	}
 	return routed
@@ -569,7 +575,7 @@ func (a *IDE) newEditor() *editorui.Component {
 		a.status.SetStatus(a.statusState)
 	})
 	component.SetDiagnosticHandler(func(message string) {
-		a.statusState.Notice = message
+		a.statusState.Message = message
 		a.status.SetStatus(a.statusState)
 	})
 	component.SetErrorHandler(func(err error) { a.setNotice(err) })
@@ -623,9 +629,9 @@ func (a *IDE) windowTitle(name string, dirty bool) string {
 }
 
 func (a *IDE) setNotice(err error) {
-	a.statusState.Notice = ""
+	a.statusState.Message = ""
 	if err != nil {
-		a.statusState.Notice = err.Error()
+		a.statusState.Message = err.Error()
 	}
 	a.status.SetStatus(a.statusState)
 }
@@ -670,7 +676,7 @@ func (a *IDE) closeEditor() {
 	a.statusState.Column = 1
 	a.statusState.Modified = 0
 	a.statusState.Dirty = false
-	a.statusState.Notice = ""
+	a.statusState.Message = ""
 	a.status.SetStatus(a.statusState)
 	a.title.SetText(a.windowTitle("Welcome", false))
 	a.rebuildBody()
