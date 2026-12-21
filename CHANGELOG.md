@@ -113,6 +113,10 @@
   （非空、相对路径按项目根解析、不得等于项目根本身——否则覆盖 server 自身
   工作区），`git.removeWorktree` 拒绝空 nameOrPath；文件操作沙箱经复审
   确认无缺口（spec §7.5 落档）；自更新与 MCP 注册表加固见前述条目
+- 远端路径沙箱补悬挂 symlink 缺口：`remoteproto.ResolvePath` 对 `EvalSymlinks`
+  失败的悬挂链接（目标不存在，恰是逃逸向量——OS 在写入/读取时才解析链接）
+  改为读 link target 做包含性检查；逃逸即拒（1003），内部合法链接放行；
+  `dangling_test.go` 钉住两侧行为
 - CLI 增强（P2-5）：`gide --wait FILE` 单文件编辑器（可作 Git 编辑器）；`gide -` 读 stdin
 - MCP 工具注册约定（P4-3，ADR-0009）：`.gide/mcp.json`（用户级 `~/.gide/mcp.json`
   覆盖合并、Claude Desktop 兼容条目形状、stdio 白名单校验、含 `url` 报错
