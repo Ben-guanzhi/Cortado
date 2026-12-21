@@ -10,6 +10,7 @@ import (
 	"time"
 
 	ggit "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing/object"
 
 	"gide/internal/git"
 	"gide/internal/lsp"
@@ -347,6 +348,9 @@ func initGitRepository(dir string) error {
 	if _, err := worktree.Add("hello.txt"); err != nil {
 		return err
 	}
-	_, err = worktree.Commit("initial", &ggit.CommitOptions{})
+	// Explicit author: CI runners have no global git identity, and go-git
+	// refuses a commit without one ("author field is required").
+	sig := object.Signature{Name: "Remote Test", Email: "remote@example.com", When: time.Unix(1700000000, 0)}
+	_, err = worktree.Commit("initial", &ggit.CommitOptions{Author: &sig})
 	return err
 }

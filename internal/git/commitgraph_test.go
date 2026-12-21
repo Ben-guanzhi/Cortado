@@ -2,7 +2,6 @@ package git
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 
@@ -109,9 +108,6 @@ func TestRenderCommitGraphMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	rendered := RenderCommitGraph(commits)
-	if err := os.WriteFile("D:/tmp/g2.txt", []byte(rendered), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	if !strings.Contains(rendered, "merge commit") {
 		t.Fatalf("merge commit missing:\n%s", rendered)
 	}
