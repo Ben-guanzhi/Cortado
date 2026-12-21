@@ -30,11 +30,16 @@ func TestRefreshRemoteStateAfterReconnect(t *testing.T) {
 	// Let the initial status land so the assertion below is deterministic.
 	waitForState(t, ide, func() bool { return ide.statusState.Modified == 1 })
 
-	// Simulate the disconnect window end: stale notice must be replaced.
-	ide.setNotice(errors.New("remote server disconnected — Ctrl+Shift+R reconnects"))
-	if ide.statusState.Message == "" {
-		t.Fatal("stale notice was not installed")
+	// Simulate the disconnect window end: stale notice must be replaced. The
+	// write goes through the UI queue like every production setNotice caller:
+	// statusState is UI-thread state and the race detector caught the direct
+	// write racing the git mirror's applyGitStatus.
+	if err := ide.terminal.queueUpdate(ctx, func() {
+		ide.setNotice(errors.New("remote server disconnected — Ctrl+Shift+R reconnects"))
+	}); err != nil {
+		t.Fatal(err)
 	}
+	waitForState(t, ide, func() bool { return ide.statusState.Message != "" })
 
 	ide.refreshRemoteState(ctx)
 	waitForState(t, ide, func() bool {

@@ -25,9 +25,18 @@ type fakeSidecar struct {
 	contributions   []pluginproto.Contribution
 	executeOutput   func(command string) string
 
-	mu       sync.Mutex // guards killed
+	mu       sync.Mutex // guards killed, shutdown
 	killed   bool
 	shutdown bool
+}
+
+// shutdownReceived reports whether the sidecar received host.shutdown. The
+// flag is written by the serve goroutine, so reading it unsynchronised would
+// race with that write (-race caught exactly this in CI).
+func (f *fakeSidecar) shutdownReceived() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.shutdown
 }
 
 func (f *fakeSidecar) serve(hostToSidecarR *os.File, sidecarToHostW *os.File) {
@@ -322,7 +331,7 @@ func TestConformanceShutdownNotification(t *testing.T) {
 	if err := runtime.Close(context.Background()); err != nil {
 		t.Fatalf("close: %v", err)
 	}
-	if !fake.shutdown {
+	if !fake.shutdownReceived() {
 		t.Fatal("sidecar must receive host.shutdown")
 	}
 }
