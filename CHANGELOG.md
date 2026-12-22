@@ -92,6 +92,13 @@
   `viewmodel.Project{Name, Root}`，CLI 以 `Root` 重开项目。发布点/订阅点全部迁移，
   `internal/event/contract_test.go` 的 payload 表同步改期望值；两条均为 GUI 适配器
   读契约的前置，TUI 行为不变
+- 远端 stash 协议扩展（向后兼容）：`remote.git.stash` 新增可选 `author` 字段
+  （`{name, email}`），与 `remote.git.commit` 对齐；客户端把 `StashOptions.Author`
+  序列化进参数，server 端传入 `git.StashOptions`。缺省行为不变（走 server 全局
+  Git identity）；spec `docs/spec/remote-protocol.md` 同步更新
+- 依赖升级（修复 govulncheck 报告的 4 个漏洞）：`golang.org/x/net` v0.62.0 →
+  v0.64.0（GO-2026-7052/7051），toolchain go1.27.4 → go1.27.5（net/http
+  GO-2026-7051/7049、encoding/json GO-2026-7038）；`govulncheck` 现报告无漏洞
 
 ### Fixed
 - git 状态消费者的启动竞态（ADR-0015 G6）：`startGitPolling` 在 `terminal.Run`
