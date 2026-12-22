@@ -406,7 +406,9 @@ func TestSpringJarMustBeRegularFile(t *testing.T) {
 	if _, err := installSpringJarFile(context.Background(), home, link); err == nil || !strings.Contains(err.Error(), "not a regular file") {
 		t.Fatalf("symlink source error = %v", err)
 	}
-	if err := os.Mkdir(filepath.Join(home, "plugins", springJarFilename), 0755); err != nil {
+	// The plugins directory may not exist yet on a fresh install (the
+	// previous install failed before creating it); MkdirAll creates both.
+	if err := os.MkdirAll(filepath.Join(home, "plugins", springJarFilename), 0755); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := installSpringJarFile(context.Background(), home, source); err == nil || !strings.Contains(err.Error(), "destination") {

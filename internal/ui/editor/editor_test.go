@@ -11,7 +11,6 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
-	"github.com/rivo/uniseg"
 
 	"gide/internal/event"
 	"gide/internal/ui/theme"
@@ -190,81 +189,6 @@ func TestComponentTabCursorAndDiagnostics(t *testing.T) {
 	}
 }
 
-func TestHighlighterLanguages(t *testing.T) {
-	tests := []struct {
-		name     string
-		language highlightLanguage
-		source   string
-		tokens   map[string]theme.Token
-	}{
-		{
-			name: "java", language: languageJava,
-			source: "@Override\nclass Demo { String s = \"x\"; // note\nboolean ok = true; }",
-			tokens: map[string]theme.Token{"Override": theme.Annotation, "class": theme.Keyword, "\"x\"": theme.String, "note": theme.Comment, "true": theme.Keyword},
-		},
-		{
-			name: "yaml", language: languageYAML,
-			source: "# note\nname: \"demo\"\nenabled: true\ncount: 2",
-			tokens: map[string]theme.Token{"note": theme.Comment, "\"demo\"": theme.String, "true": theme.Keyword, "2": theme.String},
-		},
-		{
-			name: "properties", language: languageProperties,
-			source: "# note\napp.name=demo\napp.message=hello",
-			tokens: map[string]theme.Token{"note": theme.Comment, "app.name": theme.Keyword, "hello": theme.String},
-		},
-		{
-			name: "xml", language: languageXML,
-			source: "<!-- note --><root attr=\"value\"><child/></root>",
-			tokens: map[string]theme.Token{"note": theme.Comment, "root": theme.Keyword, "attr": theme.Annotation, "\"value\"": theme.String},
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			highlighter, err := newHighlighter(test.language)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer highlighter.close()
-			result, err := highlighter.highlight(context.Background(), []byte(test.source))
-			if err != nil {
-				t.Fatal(err)
-			}
-			for text, want := range test.tokens {
-				offset := strings.Index(test.source, text)
-				if offset < 0 {
-					t.Fatalf("%q is absent from source", text)
-				}
-				if got := tokenAtOffset(result, test.source, offset); got != want {
-					t.Errorf("token for %q = %q, want %q", text, got, want)
-				}
-			}
-		})
-	}
-}
-
-func TestHighlighterIncrementalLineInsertion(t *testing.T) {
-	highlighter, err := newHighlighter(languageJava)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer highlighter.close()
-	initial := "class Demo {\nString a = \"a\";\nString b = \"b\";\n}"
-	if _, err := highlighter.highlight(context.Background(), []byte(initial)); err != nil {
-		t.Fatal(err)
-	}
-	updated := "class Demo {\nString inserted = \"i\";\nString a = \"a\";\nString b = \"b\";\n}"
-	result, err := highlighter.highlight(context.Background(), []byte(updated))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, text := range []string{"\"i\"", "\"a\"", "\"b\""} {
-		offset := strings.Index(updated, text)
-		if got := tokenAtOffset(result, updated, offset); got != theme.String {
-			t.Errorf("token for %q after insertion = %q", text, got)
-		}
-	}
-}
-
 func TestComponentLargeFileDisablesHighlight(t *testing.T) {
 	path := writeEditorFile(t, "large.java", strings.Repeat("x", maxHighlightSize+1))
 	component := New()
@@ -366,7 +290,7 @@ func TestComponentCloseDoesNotWaitForBlockedUIUpdate(t *testing.T) {
 	}
 	close(release)
 	select {
-	case <-worker.deliveryDone:
+	case <-worker.DeliveryDone():
 	case <-time.After(2 * time.Second):
 		t.Fatal("highlight delivery goroutine did not exit")
 	}
@@ -407,26 +331,6 @@ func writeEditorFile(t *testing.T, name, content string) string {
 		t.Fatal(err)
 	}
 	return path
-}
-
-func tokenAtOffset(result highlightResult, source string, offset int) theme.Token {
-	row := strings.Count(source[:offset], "\n")
-	lineStart := strings.LastIndex(source[:offset], "\n") + 1
-	text := source[lineStart:]
-	if newline := strings.IndexByte(text, '\n'); newline >= 0 {
-		text = text[:newline]
-	}
-	localOffset := offset - lineStart
-	graphemes := uniseg.NewGraphemes(text)
-	cluster := 0
-	for graphemes.Next() {
-		from, to := graphemes.Positions()
-		if localOffset >= from && localOffset < to {
-			return result.lines[row].clusters[cluster].token
-		}
-		cluster++
-	}
-	return ""
 }
 
 func waitForHighlight(t *testing.T, component *Component) {

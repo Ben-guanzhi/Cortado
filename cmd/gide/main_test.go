@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"gide/internal/event"
 	"gide/internal/spring"
 	"gide/internal/ui"
+	"gide/internal/viewmodel"
 )
 
 func testConfigArgs(t testing.TB, args []string) []string {
@@ -111,8 +114,8 @@ func TestRunPassesEventBusAndLanguageServerToUI(t *testing.T) {
 	if received == nil {
 		t.Fatal("UI did not receive the shared event bus")
 	}
-	if optionCount != 6 {
-		t.Fatalf("UI option count = %d, want 6", optionCount)
+	if optionCount != 8 {
+		t.Fatalf("UI option count = %d, want 8", optionCount)
 	}
 	if err := received.Publish(context.Background(), event.Event{Type: event.ActionRequested}); !errors.Is(err, event.ErrClosed) {
 		t.Fatalf("event bus was not closed: %v", err)
@@ -268,7 +271,7 @@ func TestRunReopensGeneratedProjectWithFreshServices(t *testing.T) {
 		return &fakeUI{
 			run: func(context.Context) error {
 				if call == 1 {
-					return bus.Publish(context.Background(), event.Event{Type: event.ProjectOpened, Payload: secondPath})
+					return bus.Publish(context.Background(), event.Event{Type: event.ProjectOpened, Payload: viewmodel.Project{Name: "second", Root: secondPath}})
 				}
 				return nil
 			},
@@ -315,4 +318,42 @@ func (f *fakeUI) Run(ctx context.Context) error {
 
 func (f *fakeUI) Close(ctx context.Context) error {
 	return f.close(ctx)
+}
+
+func TestParseArgsWait(t *testing.T) {
+	options, err := parseArgs([]string{"--wait", "COMMIT_EDITMSG"}, io.Discard)
+	if err != nil {
+		t.Fatalf("parseArgs() error = %v", err)
+	}
+	if options.waitPath != "COMMIT_EDITMSG" {
+		t.Fatalf("waitPath = %q", options.waitPath)
+	}
+	if options.projectPath != "." {
+		t.Fatalf("projectPath = %q", options.projectPath)
+	}
+	options, err = parseArgs([]string{"."}, io.Discard)
+	if err != nil {
+		t.Fatalf("parseArgs() error = %v", err)
+	}
+	if options.waitPath != "" {
+		t.Fatalf("waitPath = %q", options.waitPath)
+	}
+}
+
+func TestStdinToTempFile(t *testing.T) {
+	path, err := stdinToTempFile(strings.NewReader("piped content\n"))
+	if err != nil {
+		t.Fatalf("stdinToTempFile() error = %v", err)
+	}
+	defer os.Remove(path)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read temporary file: %v", err)
+	}
+	if string(data) != "piped content\n" {
+		t.Fatalf("temporary content = %q", data)
+	}
+	if _, err := stdinToTempFile(strings.NewReader("")); err == nil {
+		t.Fatal("stdinToTempFile() should reject empty stdin")
+	}
 }

@@ -4,14 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
-	"go.lsp.dev/protocol"
 
 	"gide/internal/build"
+	"gide/internal/core/session"
 	"gide/internal/event"
 	"gide/internal/spring"
 	"gide/internal/ui/console"
@@ -21,11 +22,6 @@ import (
 	"gide/internal/ui/statusbar"
 	"gide/internal/ui/theme"
 )
-
-type App interface {
-	Run(context.Context) error
-	Close(context.Context) error
-}
 
 type IDE struct {
 	runMu        sync.Mutex
@@ -48,16 +44,21 @@ type IDE struct {
 	statusState  statusbar.Status
 	treeVisible  bool
 
-	languageServer     LanguageServer
-	workers            sync.WaitGroup
-	cancel             context.CancelFunc
-	editorDiagnostics  []editorui.Diagnostic
-	buildDiagnostics   map[string][]editorui.Diagnostic
-	serverDiagnostics  []protocol.Diagnostic
-	serverDocumentPath string
-	documentRevision   uint64
-	serverRevision     uint64
-	documents          documentSync
+	languageServer   LanguageServer
+	fileSource       FileSource
+	remoteSession    RemoteSession
+	pluginCommands   PluginCommands
+	files            editorui.FileAccess
+	workers          sync.WaitGroup
+	cancel           context.CancelFunc
+	buildDiagnostics map[string][]editorui.Diagnostic
+	// revisions owns the document revision counter *and* the diagnostic batch
+	// cache, because they answer the same question ("does this result still
+	// describe the text I have now?"). Keeping them in one place is what stops the
+	// two adapters from disagreeing about staleness.
+	revisions          session.Revisions
+	host               *session.Host
+	documents          *session.Documents
 	navigationRevision uint64
 
 	gitOptions   gitOptions
@@ -65,6 +66,7 @@ type IDE struct {
 	fileTreeView filetree.FileTree
 	bottomPanel  tview.Primitive
 	history      *tview.Table
+	graph        *tview.TextView
 
 	initializerOptions initializerOptions
 	settingsOptions    settingsOptions
@@ -74,11 +76,15 @@ type IDE struct {
 	buildCancel        context.CancelFunc
 	buildStatus        build.BuildStatus
 	buildConsole       console.Console
+	initialFile        string // file opened right after startup (gide -)
 	runOptions         runOptions
+	runConfigSource    string // project root when .gide/run.json is active
 	runConsole         console.Console
 	runStarting        bool
 	runConfigs         []spring.RunConfig
 	mainClasses        []spring.MainClass
+
+	projectRoot string
 }
 
 func New(projectName string, bus *event.Bus, options ...Option) App {
@@ -102,14 +108,18 @@ func newIDE(projectName string, bus *event.Bus, application *tview.Application, 
 		fileTree:     tree.Primitive(),
 		fileTreeView: tree,
 		history:      tview.NewTable().SetSelectable(true, false).SetFixed(1, 0),
+		graph:        tview.NewTextView(),
 		spacer:       tview.NewBox(),
 		treeVisible:  true,
 		statusState: statusbar.Status{
-			Branch:   "-",
+			Branch:   "",
 			Modified: 0,
 			Line:     1,
 			Column:   1,
-			LSP:      "Not connected",
+			// G8c (ADR-0018): statusbar.Status is viewmodel.Status. "Not connected"
+			// is display text, so it belongs in LSPLabel; the coarse LSP enum is
+			// set from the Host below (app.go, after the Host is constructed).
+			LSPLabel: "Not connected",
 			Build:    "Idle",
 			Run:      "STOPPED",
 		},
@@ -119,21 +129,45 @@ func newIDE(projectName string, bus *event.Bus, application *tview.Application, 
 	}
 	ide.colors = theme.Default()
 	if err := ide.router.SetBindings(ide.settingsOptions.config.Keymap); err != nil {
-		ide.statusState.Notice = fmt.Sprintf("Invalid keymap, using defaults: %v", err)
+		ide.statusState.Message = fmt.Sprintf("Invalid keymap, using defaults: %v", err)
 	}
 	colors, err := theme.Resolve(ide.settingsOptions.config.Theme, ide.settingsOptions.config.ThemeColors)
 	if err == nil {
 		ide.colors = colors
 	} else {
-		ide.statusState.Notice = fmt.Sprintf("Invalid theme, using Dark: %v", err)
+		ide.statusState.Message = fmt.Sprintf("Invalid theme, using Dark: %v", err)
 	}
 	if ide.settingsOptions.err != nil {
-		ide.statusState.Notice = fmt.Sprintf("Configuration defaults loaded: %v", ide.settingsOptions.err)
+		ide.statusState.Message = fmt.Sprintf("Configuration defaults loaded: %v", ide.settingsOptions.err)
 	}
-	if ide.languageServer != nil {
-		ide.documents.server = ide.languageServer
-		ide.statusState.LSP = activationLabel(ide.languageServer.ActivationState())
-	}
+	// The session owns the document text from here on (ADR-0015 G3): the editor
+	// component is a view of the host's buffer, so Open/Save/Discard go through the
+	// headless core exactly as a GUI would.
+	//
+	// G6: the session also owns the working-tree read. WithGitService has already
+	// run (options are applied above), so the same service is handed to the Host
+	// here and startGit only needs to start the poller.
+	// G7 (ADR-0016): the Host also owns the diagnostics poller. The TUI injects
+	// the same language server, Documents and Revisions it uses for navigation, so
+	// one poller feeds the server and one cache feeds the build+LSP merge. With no
+	// server the poller is inert and the status reads "Java off".
+	ide.documents = session.NewDocuments(ide.languageServer)
+	ide.host = session.NewHost(ide.projectRoot, session.HostOptions{
+		Files:        ide.files,
+		Git:          gitStatusAdapter{service: ide.gitOptions.service},
+		GitInterval:  ide.gitOptions.interval,
+		GitRepoPath:  ide.gitOptions.path,
+		LSP:          ide.languageServer,
+		LSPDocuments: ide.documents,
+		LSPRevisions: &ide.revisions,
+	})
+	// G8a (ADR-0017): the initial status reads the Host's shared LSP label, the same
+	// spelling applyLSPState and the GUI use, so the first frame never shows a
+	// different LSP phase than the mirror paints moments later.
+	// G8c (ADR-0018): the label is display text (LSPLabel); the coarse phase the
+	// renderers branch on comes from the Host's own mapping (LSP).
+	ide.statusState.LSPLabel = ide.host.LSPLabel()
+	ide.statusState.LSP = ide.host.LSPState()
 	ide.setEditor(ide.newEditor())
 	ide.status = statusbar.New()
 	ide.runConsole = console.New(console.DefaultCapacity)
@@ -194,9 +228,17 @@ func (a *IDE) Run(ctx context.Context) error {
 	a.startThemeEvents()
 	a.startBuildEvents()
 	a.startRunEvents()
-	a.startGit()
-	if a.languageServer != nil {
+	if moduleEnabled(a.settingsOptions.config.Modules, "git") {
+		a.startGit()
+	}
+	if a.languageServer != nil && moduleEnabled(a.settingsOptions.config.Modules, "jdtls") {
 		a.applyLSPState(a.languageServer.ActivationState())
+		// G7 (ADR-0016): the diagnostics poll loop is the Host's now. The adapter
+		// starts it on its own event-loop context (the TUI never calls Host.Start),
+		// then mirrors the poller's two level signals onto the UI thread.
+		if err := a.host.StartLSPPoller(actionCtx); err != nil {
+			a.setNotice(err)
+		}
 		a.workers.Add(2)
 		go func() {
 			defer a.workers.Done()
@@ -204,10 +246,87 @@ func (a *IDE) Run(ctx context.Context) error {
 		}()
 		go func() {
 			defer a.workers.Done()
-			a.pollLanguageServer(actionCtx)
+			a.mirrorLSP(actionCtx)
+		}()
+	}
+	if a.settingsOptions.store != nil && !a.settingsOptions.config.FirstRunComplete {
+		a.workers.Add(1)
+		go func() {
+			defer a.workers.Done()
+			a.showSetup()
+		}()
+	}
+	if a.initialFile != "" {
+		a.workers.Add(1)
+		go func() {
+			defer a.workers.Done()
+			a.openInitialFile()
 		}()
 	}
 	return a.terminal.Run(ctx)
+}
+
+// openInitialFile opens the file requested on the command line once the UI
+// loop is running.
+func (a *IDE) openInitialFile() {
+	path := a.initialFile
+	err := a.terminal.queueUpdate(a.inputCtx, func() {
+		described, statErr := os.Stat(path)
+		if statErr != nil || !described.Mode().IsRegular() {
+			a.setNotice(fmt.Errorf("initial file is unavailable: %s", path))
+			return
+		}
+		if err := a.activeEditor.Open(a.inputCtx, path); err != nil {
+			a.setNotice(fmt.Errorf("open initial file: %w", err))
+			return
+		}
+		a.application.SetFocus(a.editor)
+	})
+	if err != nil && a.inputCtx.Err() == nil {
+		a.setNotice(err)
+	}
+}
+
+// moduleEnabled reports whether a module switch is on; unknown modules
+// default to enabled (fail-open) so configuration problems never break
+// the IDE.
+func moduleEnabled(modules map[string]bool, name string) bool {
+	if modules == nil {
+		return true
+	}
+	enabled, ok := modules[name]
+	return !ok || enabled
+}
+
+// showSetup presents the first-run preferences modal.
+func (a *IDE) showSetup() {
+	selections := modal.SetupSelections{
+		Theme:    a.settingsOptions.config.Theme,
+		Language: a.settingsOptions.config.Language,
+		Modules:  a.settingsOptions.config.Modules,
+	}
+	err := a.terminal.queueUpdate(a.inputCtx, func() {
+		primitive, modalErr := modal.Setup(a.inputCtx, selections, func(result modal.SetupSelections, callbackErr error) {
+			a.presenter.Close()
+			if callbackErr != nil {
+				if !errors.Is(callbackErr, context.Canceled) {
+					a.setNotice(callbackErr)
+				}
+				return
+			}
+			a.applySetup(result)
+		})
+		if modalErr != nil {
+			a.setNotice(modalErr)
+			return
+		}
+		if err := a.presenter.Show(a.inputCtx, primitive); err != nil {
+			a.setNotice(err)
+		}
+	})
+	if err != nil && a.inputCtx.Err() == nil {
+		a.setNotice(err)
+	}
 }
 
 func (a *IDE) Close(ctx context.Context) error {
@@ -230,7 +349,7 @@ func (a *IDE) routeInput(key *tcell.EventKey) *tcell.EventKey {
 		if a.runActive() || a.buildBusy {
 			routed, err := a.router.Route(a.inputCtx, key)
 			if err != nil {
-				a.statusState.Notice = err.Error()
+				a.statusState.Message = err.Error()
 				a.status.SetStatus(a.statusState)
 			}
 			return routed
@@ -243,7 +362,7 @@ func (a *IDE) routeInput(key *tcell.EventKey) *tcell.EventKey {
 	}
 	routed, err := a.router.Route(a.inputCtx, key)
 	if err != nil {
-		a.statusState.Notice = err.Error()
+		a.statusState.Message = err.Error()
 		a.status.SetStatus(a.statusState)
 	}
 	return routed
@@ -252,23 +371,77 @@ func (a *IDE) routeInput(key *tcell.EventKey) *tcell.EventKey {
 func (a *IDE) consumeActions(ctx context.Context, subscription *event.Subscription) {
 	defer close(a.actionsDone)
 	for {
+		if a.remoteSession == nil {
+			// Local sessions: one select arm is enough.
+			select {
+			case <-ctx.Done():
+				return
+			case notification, ok := <-subscription.Events:
+				if !ok {
+					return
+				}
+				a.dispatchAction(ctx, notification)
+			}
+			continue
+		}
 		select {
 		case <-ctx.Done():
 			return
+		case <-a.remoteSession.Disconnected():
+			if err := a.terminal.queueUpdate(ctx, func() {
+				a.setNotice(errors.New("remote server disconnected — Ctrl+Shift+R reconnects"))
+			}); err != nil {
+				return
+			}
 		case notification, ok := <-subscription.Events:
 			if !ok {
 				return
 			}
-			action, ok := notification.Payload.(Action)
-			if !ok {
-				continue
-			}
-			if err := a.terminal.queueUpdate(ctx, func() {
-				a.handleAction(action)
-			}); err != nil {
-				return
-			}
+			a.dispatchAction(ctx, notification)
 		}
+	}
+}
+
+// dispatchAction routes one action notification on the UI thread.
+func (a *IDE) dispatchAction(ctx context.Context, notification event.Event) {
+	action, ok := notification.Payload.(Action)
+	if !ok {
+		return
+	}
+	if err := a.terminal.queueUpdate(ctx, func() {
+		a.handleAction(action)
+	}); err != nil {
+		return
+	}
+}
+
+// reconnectRemoteServer re-spawns the gide-server child behind the same
+// adapters (P3-3). On local projects the action is a no-op.
+func (a *IDE) reconnectRemoteServer() {
+	if a.remoteSession == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), remoteReconnectTimeout)
+		defer cancel()
+		if err := a.remoteSession.Reconnect(ctx); err != nil {
+			a.setNotice(fmt.Errorf("reconnect remote server: %w", err))
+			return
+		}
+		a.refreshRemoteState(ctx)
+	}()
+}
+
+// refreshRemoteState pulls UI state that went stale across a disconnect
+// (P3-3): git status polls fail with ErrSessionDisconnected while the
+// session is down, so the status bar and tree markers must be pulled
+// proactively after a successful reconnect. It runs on the reconnect
+// goroutine; refreshGit publishes GitStatusChanged (applied on the UI
+// thread by consumeGitEvents), so only the notice clear is queued here.
+func (a *IDE) refreshRemoteState(ctx context.Context) {
+	a.refreshGit(ctx)
+	if err := a.terminal.queueUpdate(ctx, func() { a.setNotice(nil) }); err != nil {
+		return
 	}
 }
 
@@ -318,6 +491,18 @@ func (a *IDE) handleAction(action Action) {
 		a.cycleTheme()
 	case RecentProjects:
 		a.showRecentProjects()
+	case SearchEverywhere:
+		a.showSearchEverywhere()
+	case StashPush:
+		a.showStashPush()
+	case StashList:
+		a.showStashList()
+	case HistoryGraph:
+		a.showCommitGraph()
+	case Worktrees:
+		a.showWorktrees()
+	case ReconnectRemote:
+		a.reconnectRemoteServer()
 	default:
 		a.setNotice(errors.New("unknown action"))
 	}
@@ -342,30 +527,39 @@ func (a *IDE) currentFocus() tview.Primitive {
 }
 
 func (a *IDE) newEditor() *editorui.Component {
-	component := editorui.New(
+	options := []editorui.Option{
 		editorui.WithBus(a.router.bus),
 		editorui.WithUpdater(func(update func()) error {
 			return a.terminal.queueUpdate(context.Background(), update)
 		}),
-	)
-	component.SetPlaceholder(fmt.Sprintf("Welcome to %s\n\nCtrl+S  Save\nCtrl+F  Search and replace\nCtrl+W  Close\nCtrl+G  Git commit\nCtrl+P  Push / Ctrl+Shift+P  Pull\nCtrl+Shift+B  Switch branch\nCtrl+H  Git history\nCtrl+F9  Build / Ctrl+Shift+F9  Resolve dependencies\nCtrl+R  Run / Ctrl+C  Stop\nCtrl+L  Clear console\nCtrl+N  New Spring Boot project\nF10  Cycle theme\nCtrl+O  Recent projects", a.projectName))
+	}
+	if a.host != nil {
+		options = append(options, editorui.WithBuffer(a.host.Buffer()))
+	}
+	component := editorui.New(options...)
+	component.SetPlaceholder(fmt.Sprintf("Welcome to %s\n\nCtrl+S  Save\nCtrl+F  Search and replace\nCtrl+W  Close\nCtrl+G  Git commit\nCtrl+P  Push / Ctrl+Shift+P  Pull\nCtrl+Shift+B  Switch branch\nCtrl+H  Git history\nCtrl+F9  Build / Ctrl+Shift+F9  Resolve dependencies\nCtrl+R  Run / Ctrl+C  Stop\nCtrl+L  Clear console\nCtrl+N  New Spring Boot project\nF10  Cycle theme\nCtrl+O  Recent projects\nCtrl+E  Search everywhere", a.projectName))
 	component.SetChangedHandler(func(dirty bool) {
-		a.syncDocument(component)
+		// G7 (ADR-0016): invalidate the shared counter *before* pushing the new
+		// snapshot, so the push stamps the post-invalidate revision. Pushing first
+		// would stamp the old revision onto the new text and let the poller accept
+		// a stale batch (it dedups on the stamped revision).
 		a.invalidateDocumentDiagnostics(component.Path())
+		a.pushCurrentDocument(component)
+		a.syncDocument(component)
 		if dirty {
 			delete(a.buildDiagnostics, filepath.Clean(component.Path()))
 		}
 		component.SetDiagnostics(nil)
-		if dirty {
-			a.statusState.Modified = 1
-		} else {
-			a.statusState.Modified = 0
-		}
+		a.statusState.Dirty = dirty
 		a.status.SetStatus(a.statusState)
 	})
 	component.SetOpenedHandler(func(path string) {
-		a.syncDocument(component)
+		// Bump first, then push: the open handler must reset the cache before the
+		// snapshot is stamped, or the first poll after opening would be judged
+		// against the pre-open revision (the same reasoning as the changed handler).
 		a.resetDocumentDiagnostics()
+		a.pushCurrentDocument(component)
+		a.syncDocument(component)
 		a.refreshEditorDiagnostics(path)
 	})
 	component.SetTitleHandler(func(path string, dirty bool) {
@@ -381,7 +575,7 @@ func (a *IDE) newEditor() *editorui.Component {
 		a.status.SetStatus(a.statusState)
 	})
 	component.SetDiagnosticHandler(func(message string) {
-		a.statusState.Notice = message
+		a.statusState.Message = message
 		a.status.SetStatus(a.statusState)
 	})
 	component.SetErrorHandler(func(err error) { a.setNotice(err) })
@@ -392,24 +586,39 @@ func (a *IDE) setEditor(component *editorui.Component) {
 	a.activeEditor = component
 	a.editor = component.Primitive()
 	a.resetDocumentDiagnostics()
+	a.pushCurrentDocument(component)
+}
+
+// pushCurrentDocument tells the Host poller which document the adapter shows now
+// (ADR-0016 G7): the poller only ever compares a batch against this pushed
+// snapshot, never against the editor directly. A nil component is the "no
+// document" push, which makes the poller drop any in-flight batch.
+func (a *IDE) pushCurrentDocument(component *editorui.Component) {
+	if a.host == nil {
+		return
+	}
+	if component == nil {
+		a.host.SetCurrentDocument("", "")
+		return
+	}
+	a.host.SetCurrentDocument(component.Path(), component.Text())
 }
 
 func (a *IDE) resetDocumentDiagnostics() {
-	a.documentRevision++
-	a.editorDiagnostics = nil
-	a.serverDiagnostics = nil
-	a.serverDocumentPath = ""
-	a.serverRevision = 0
+	a.revisions.Bump()
 }
 
 func (a *IDE) invalidateDocumentDiagnostics(path string) {
-	a.documentRevision++
-	a.editorDiagnostics = nil
-	if path != a.serverDocumentPath {
-		a.serverDiagnostics = nil
-		a.serverDocumentPath = ""
-	}
-	a.serverRevision = a.documentRevision
+	a.revisions.Invalidate(path)
+}
+
+// documentRevision is the adapter's read of the counter the headless core owns
+// (ADR-0014 stage 2.3). It stayed an accessor rather than being inlined because
+// five call sites in navigation.go compare against it to decide whether a pending
+// completion/definition result is still fresh; the *rules* (when the counter
+// advances, what it invalidates) are the core's, so the two adapters cannot drift.
+func (a *IDE) documentRevision() uint64 {
+	return a.revisions.Revision()
 }
 
 func (a *IDE) windowTitle(name string, dirty bool) string {
@@ -420,9 +629,9 @@ func (a *IDE) windowTitle(name string, dirty bool) string {
 }
 
 func (a *IDE) setNotice(err error) {
-	a.statusState.Notice = ""
+	a.statusState.Message = ""
 	if err != nil {
-		a.statusState.Notice = err.Error()
+		a.statusState.Message = err.Error()
 	}
 	a.status.SetStatus(a.statusState)
 }
@@ -456,14 +665,18 @@ func (a *IDE) requestClose() {
 
 func (a *IDE) closeEditor() {
 	a.presenter.Close()
+	a.pushCurrentDocument(nil)
 	a.syncDocument(nil)
 	a.navigationRevision++
+	// Component.Close resets the shared buffer, so the replacement component opens
+	// with an empty document instead of the last tab's dirty text.
 	a.activeEditor.Close(context.Background())
 	a.setEditor(a.newEditor())
 	a.statusState.Line = 1
 	a.statusState.Column = 1
 	a.statusState.Modified = 0
-	a.statusState.Notice = ""
+	a.statusState.Dirty = false
+	a.statusState.Message = ""
 	a.status.SetStatus(a.statusState)
 	a.title.SetText(a.windowTitle("Welcome", false))
 	a.rebuildBody()

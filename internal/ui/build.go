@@ -12,6 +12,7 @@ import (
 	"github.com/rivo/tview"
 
 	"gide/internal/build"
+	"gide/internal/core/session"
 	"gide/internal/event"
 	editorui "gide/internal/ui/editor"
 	"gide/internal/ui/theme"
@@ -23,14 +24,6 @@ type buildOptions struct {
 	builder     build.Builder
 	projectPath string
 	err         error
-}
-
-func WithBuilder(builder build.Builder, projectPath string, err error) Option {
-	return func(ide *IDE) {
-		ide.buildOptions.builder = builder
-		ide.buildOptions.projectPath = projectPath
-		ide.buildOptions.err = err
-	}
 }
 
 func (a *IDE) startBuildEvents() {
@@ -256,22 +249,10 @@ func (a *IDE) refreshEditorDiagnostics(path string) {
 	}
 	path = filepath.Clean(path)
 	diagnostics := append([]editorui.Diagnostic(nil), a.buildDiagnostics[path]...)
-	if a.serverDocumentPath == path {
-		diagnostics = append(diagnostics, convertDiagnostics(a.serverDiagnostics, a.activeEditor.Text())...)
+	serverPath, serverDiagnostics := a.revisions.Cache().Server()
+	if serverPath == path {
+		diagnostics = append(diagnostics, convertDiagnostics(serverDiagnostics, a.activeEditor.Text())...)
 	}
-	a.editorDiagnostics = mergeDiagnostics(diagnostics)
-	a.activeEditor.SetDiagnostics(a.editorDiagnostics)
-}
-
-func mergeDiagnostics(diagnostics []editorui.Diagnostic) []editorui.Diagnostic {
-	result := make([]editorui.Diagnostic, 0, len(diagnostics))
-	seen := make(map[editorui.Diagnostic]struct{}, len(diagnostics))
-	for _, diagnostic := range diagnostics {
-		if _, ok := seen[diagnostic]; ok {
-			continue
-		}
-		seen[diagnostic] = struct{}{}
-		result = append(result, diagnostic)
-	}
-	return result
+	merged := session.MergeDiagnostics(diagnostics)
+	a.activeEditor.SetDiagnostics(merged)
 }

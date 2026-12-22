@@ -10,6 +10,11 @@ import (
 	"gide/internal/ui/theme"
 )
 
+// Primitive is the tview widget handle exposed by the view adapter. The
+// logic layer references this alias only, keeping tview out of every other
+// editor file (boundary lint enforces it).
+type Primitive = tview.Primitive
+
 type editorView struct {
 	*tview.Box
 	area      *tview.TextArea
@@ -186,9 +191,9 @@ func (s *syntaxScreen) SetContent(x, y int, primary rune, combining []rune, styl
 			line = s.view.component.highlightLines[row]
 		}
 		s.view.component.mu.RUnlock()
-		if column >= 0 && column < len(line.cells) {
-			cluster := line.clusters[line.cells[column]]
-			if color, exists := s.view.colors.Colors[cluster.token]; exists {
+		if column >= 0 && column < len(line.Cells) {
+			cluster := line.Clusters[line.Cells[column]]
+			if color, exists := s.view.colors.Colors[cluster.Token]; exists {
 				style = style.Foreground(color)
 			}
 		}

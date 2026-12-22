@@ -3,50 +3,29 @@ package ui
 import (
 	"context"
 	"errors"
-	"reflect"
-	"strings"
-	"time"
 
 	"go.lsp.dev/protocol"
-	"go.lsp.dev/uri"
 
+	"gide/internal/core/session"
 	"gide/internal/lsp"
 	"gide/internal/ui/editor"
 	"gide/internal/ui/modal"
+	"gide/internal/viewmodel"
 )
 
-const languageServerPollInterval = 200 * time.Millisecond
-
-type LanguageServer interface {
-	Activate(context.Context) error
-	ActivationState() lsp.ActivationState
-	ActivationError() error
-	DidOpen(context.Context, lsp.Document) error
-	DidChangeContent(context.Context, protocol.DocumentURI, int32, []lsp.ContentChange) error
-	DidClose(context.Context, protocol.DocumentURI) error
-	Completion(context.Context, protocol.DocumentURI, protocol.Position) (protocol.CompletionList, error)
-	Definition(context.Context, protocol.DocumentURI, protocol.Position) ([]protocol.Location, error)
-	WorkspaceSymbols(context.Context, string) ([]protocol.SymbolInformation, error)
-	Diagnostics(protocol.DocumentURI) []protocol.Diagnostic
-	Close(context.Context) error
-}
-
-type Option func(*IDE)
-
-func WithLanguageServer(server LanguageServer) Option {
-	return func(ide *IDE) { ide.languageServer = server }
-}
+// G7 (ADR-0016): the adapter no longer owns a diagnostics poll loop. The Host's
+// LSPPoller drives the server, judges staleness against the snapshot pushed
+// through SetCurrentDocument, and publishes the accepted batch. What stays in the
+// adapter is the *interaction*: activation (with its failure modal) and the status
+// bar / editor paint, mirrored below off the poller's level signals.
 
 func (a *IDE) activateLanguageServer(ctx context.Context) {
-	err := a.languageServer.Activate(ctx)
-	if err == nil && a.languageServer.ActivationState() == lsp.Failed {
-		err = a.languageServer.ActivationError()
-	}
-	if err == nil || ctx.Err() != nil || errors.Is(err, context.Canceled) {
+	result, err := session.Activate(ctx, a.languageServer)
+	if err == nil || errors.Is(err, context.Canceled) {
 		return
 	}
 	_ = a.terminal.queueUpdate(ctx, func() {
-		a.applyLSPState(lsp.Failed)
+		a.applyLSPState(result.State)
 		a.setNotice(err)
 		if a.presenter.IsActive() {
 			return
@@ -59,114 +38,89 @@ func (a *IDE) activateLanguageServer(ctx context.Context) {
 	})
 }
 
-func (a *IDE) pollLanguageServer(ctx context.Context) {
-	ticker := time.NewTicker(languageServerPollInterval)
-	defer ticker.Stop()
+// mirrorLSP wakes on the Host poller's two level signals and copies the facts
+// onto the UI thread: an activation-state change repaints the status label, and
+// an accepted diagnostics batch repaints the editor's squiggles. It exits when
+// the session context is cancelled, which Run does; a cancelled mirror is not an
+// error.
+//
+// queueUpdateWhenRunning is deliberate: the mirror starts before terminal.Run
+// flips running, and the poller can publish within its first 200ms tick, so a
+// plain queueUpdate would fail once at startup and kill the mirror for the whole
+// session (the same startup race the git mirror solves).
+func (a *IDE) mirrorLSP(ctx context.Context) {
 	for {
+		// Block on either level signal, then rebuild *both* facts from the Host.
+		// The poller publishes state and diagnostics from the same pollOnce, so both
+		// channels can close within one tick. A handler that repaints only the fact
+		// whose channel woke would orphan the other: the loop re-captures a *fresh*
+		// channel pair, the still-pending closed one is gone, and that repaint never
+		// happens -- the exact swallow that left the status label stale and the
+		// squiggles unpainted (ADR-0016 G7). Rebuilding from current facts on every
+		// wake makes the repaint independent of which channel fired, and a signal
+		// that closes during the rebuild is still seen by the next select.
+		stateCh := a.host.LSPChanged()
+		diagCh := a.host.LSPDiagnosticsChanged()
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			state := a.languageServer.ActivationState()
-			if state == lsp.Ready {
-				if err := a.terminal.queueUpdate(ctx, func() { a.syncDocument(a.activeEditor) }); err != nil {
-					return
-				}
-			}
-			var path string
-			var revision uint64
-			if err := a.terminal.queueUpdate(ctx, func() {
-				path = a.activeEditor.Path()
-				revision = a.documentRevision
-			}); err != nil {
-				return
-			}
-			var diagnostics []protocol.Diagnostic
-			if path != "" {
-				diagnostics = a.languageServer.Diagnostics(protocol.DocumentURI(uri.File(path)))
-			}
-			_ = a.terminal.queueUpdate(ctx, func() {
-				a.applyLSPState(state)
-				if path == "" || path != a.activeEditor.Path() || revision != a.documentRevision {
-					return
-				}
-				if path == a.serverDocumentPath && revision == a.serverRevision && reflect.DeepEqual(a.serverDiagnostics, diagnostics) {
-					return
-				}
-				a.serverDocumentPath = path
-				a.serverRevision = revision
-				a.serverDiagnostics = diagnostics
-				a.refreshEditorDiagnostics(path)
-			})
+		case <-stateCh:
+		case <-diagCh:
+		}
+		if err := a.terminal.queueUpdateWhenRunning(ctx, func() {
+			a.applyLSPState(a.host.LSPActivationState())
+			a.refreshEditorDiagnostics(a.activeEditor.Path())
+		}); err != nil {
+			return
 		}
 	}
 }
 
 func (a *IDE) applyLSPState(state lsp.ActivationState) {
-	a.statusState.LSP = activationLabel(state)
+	// G8a (ADR-0017): the display spelling is the shared ActivationLabel wording
+	// (the one Host.LSPLabel uses). The state passed in is the authoritative one:
+	// activateLanguageServer supplies session.Activate's result (which normalises a
+	// failed activation to Failed even when the server itself still reports the
+	// pre-failure phase), the startup path supplies the live server state, and the
+	// mirror supplies the Host's current state. Reading the poller's cached label
+	// here instead would show the stale initial phase the instant activation fails,
+	// before the poller's first tick observes it.
+	//
+	// G8c (ADR-0018): statusbar.Status is now viewmodel.Status, so the fine label
+	// goes in LSPLabel (what the bar prints) and the coarse phase in LSP (the
+	// branch value). Both are derived from the same authoritative state, so the
+	// display and the branch never disagree.
+	a.statusState.LSPLabel = session.ActivationLabel(state)
+	a.statusState.LSP = lspStateOf(state)
 	a.status.SetStatus(a.statusState)
 }
 
-func activationLabel(state lsp.ActivationState) string {
+// lspStateOf maps a fine activation state to the coarse viewmodel.LSPState the
+// status bar branches on. It mirrors Host.LSPState so the TUI and the GUI agree;
+// the Host owns the same mapping for its own read surface.
+func lspStateOf(state lsp.ActivationState) viewmodel.LSPState {
 	switch state {
-	case lsp.NotChecked:
-		return "Not checked"
-	case lsp.CheckingJava:
-		return "Checking Java"
-	case lsp.Starting:
-		return "Starting"
-	case lsp.Importing:
-		return "Importing workspace"
-	case lsp.ActivatingSpring:
-		return "Activating Spring"
 	case lsp.Ready:
-		return "Ready"
+		return viewmodel.LSPReady
 	case lsp.Failed:
-		return "Failed"
+		return viewmodel.LSPFailed
+	case lsp.NotChecked:
+		return viewmodel.LSPOff
 	default:
-		return "Not checked"
+		return viewmodel.LSPActivating
 	}
 }
 
+// activationLabel is the adapter's local name for the shared wording (ADR-0014
+// stage 2.3): the rules live in internal/core/session so the GUI renders exactly
+// the same status text.
+func activationLabel(state lsp.ActivationState) string {
+	return session.ActivationLabel(state)
+}
+
+// convertDiagnostics is the adapter's local name for the shared translation
+// (ADR-0014): the rules live in internal/core/session so the GUI adapter
+// renders exactly the same positions and severities.
 func convertDiagnostics(diagnostics []protocol.Diagnostic, text string) []editor.Diagnostic {
-	result := make([]editor.Diagnostic, 0, len(diagnostics))
-	for _, diagnostic := range diagnostics {
-		severity := editor.SeverityWarning
-		switch diagnostic.Severity {
-		case protocol.DiagnosticSeverityError:
-			severity = editor.SeverityError
-		case protocol.DiagnosticSeverityWarning, protocol.DiagnosticSeverityInformation, protocol.DiagnosticSeverityHint:
-			severity = editor.SeverityWarning
-		}
-		result = append(result, editor.Diagnostic{
-			Line:     int(diagnostic.Range.Start.Line) + 1,
-			Column:   utf16ColumnToCharacter(text, int(diagnostic.Range.Start.Line), int(diagnostic.Range.Start.Character)) + 1,
-			Severity: severity,
-			Message:  diagnostic.Message,
-		})
-	}
-	return result
-}
-
-func utf16ColumnToCharacter(text string, line, column int) int {
-	if line < 0 || column < 0 {
-		return 0
-	}
-	lines := strings.Split(text, "\n")
-	if line >= len(lines) {
-		return 0
-	}
-	units := 0
-	character := 0
-	for _, value := range lines[line] {
-		if units >= column {
-			break
-		}
-		units++
-		if value > 0xffff {
-			units++
-		}
-		character++
-	}
-	return character
+	return session.ConvertDiagnostics(diagnostics, text)
 }

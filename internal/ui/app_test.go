@@ -12,6 +12,7 @@ import (
 
 	"gide/internal/event"
 	editorui "gide/internal/ui/editor"
+	"gide/internal/viewmodel"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )
@@ -121,7 +122,7 @@ func TestIDEConsumesBusinessActionsWithoutRunningThem(t *testing.T) {
 	if err := bus.Publish(ctx, event.Event{Type: event.ActionRequested, Payload: Save}); err != nil {
 		t.Fatal(err)
 	}
-	waitForState(t, ide, func() bool { return ide.statusState.Notice == "no file is open" })
+	waitForState(t, ide, func() bool { return ide.statusState.Message == "no file is open" })
 	cancel()
 	if err := receiveResult(t, result); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run() error = %v", err)
@@ -218,7 +219,7 @@ func TestIDEEditorSaveSearchDiagnosticsAndCloseConfirmation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	waitForState(t, ide, func() bool { return ide.statusState.Notice == "unused value" })
+	waitForState(t, ide, func() bool { return ide.statusState.Message == "unused value" })
 
 	screen.InjectKey(tcell.KeyCtrlF, 0, tcell.ModNone)
 	waitForState(t, ide, func() bool { return ide.presenter.IsActive() })
@@ -345,4 +346,20 @@ func waitForState(t *testing.T, ide *IDE, condition func() bool) {
 		runtime.Gosched()
 	}
 	t.Fatal("timed out waiting for UI state")
+}
+
+func TestIDEWithoutLanguageServerShowsOffStatus(t *testing.T) {
+	bus := event.New(8)
+	defer bus.Close(context.Background())
+	application, _ := simulationIDEApplication(t)
+	ide := newIDE("go-app", bus, application)
+	// G8c (ADR-0018): the display spelling is LSPLabel; the coarse phase the
+	// renderers branch on is LSP. A project with no language server is LSPOff
+	// and reads "Java off", the same wording the GUI shows.
+	if got := ide.statusState.LSPLabel; got != "Java off" {
+		t.Fatalf("LSP label = %q, want %q", got, "Java off")
+	}
+	if ide.statusState.LSP != viewmodel.LSPOff {
+		t.Fatalf("LSP phase = %q, want %q", ide.statusState.LSP, viewmodel.LSPOff)
+	}
 }

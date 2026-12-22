@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gide/internal/event"
+	"gide/internal/runconfig"
 	"gide/internal/spring"
 	"gide/internal/ui/modal"
 )
@@ -17,18 +18,6 @@ type runOptions struct {
 	configStore spring.ConfigStore
 	projectPath string
 	symbols     spring.SymbolSource
-}
-
-func WithRunner(runner spring.Runner, configs spring.ConfigStore, projectPath string) Option {
-	return func(ide *IDE) {
-		ide.runOptions.runner = runner
-		ide.runOptions.configStore = configs
-		ide.runOptions.projectPath = projectPath
-	}
-}
-
-func WithRunSymbolSource(source spring.SymbolSource) Option {
-	return func(ide *IDE) { ide.runOptions.symbols = source }
 }
 
 type languageServerSymbols struct{ server LanguageServer }
@@ -165,7 +154,7 @@ func (a *IDE) showRun() {
 		return
 	}
 	a.runStarting = true
-	a.statusState.Notice = "Discovering Spring Boot main class..."
+	a.statusState.Message = "Discovering Spring Boot main class..."
 	a.status.SetStatus(a.statusState)
 	source := a.runOptions.symbols
 	if source == nil && a.languageServer != nil {
@@ -189,11 +178,11 @@ func (a *IDE) showRun() {
 				return
 			}
 			a.runConfigs = configs
-			if len(configs) == 0 && len(a.mainClasses) > 1 {
+			if len(configs) == 0 && a.runConfigSource == "" && len(a.mainClasses) > 1 {
 				a.chooseMainClass()
 				return
 			}
-			if len(configs) == 0 {
+			if len(configs) == 0 && a.runConfigSource == "" {
 				a.runConfigs = []spring.RunConfig{defaultRunConfig(a.mainClasses[0])}
 			}
 			a.showRunConfigs()
@@ -204,6 +193,14 @@ func (a *IDE) showRun() {
 }
 
 func (a *IDE) loadRunConfigs(ctx context.Context) ([]spring.RunConfig, error) {
+	// The project-shared .gide/run.json wins over the user-local store
+	// so a committed configuration is honoured for everyone.
+	if configs, err := runconfig.Load(a.projectRoot); err != nil {
+		a.setNotice(fmt.Errorf("Ignoring %s: %v", runconfig.ProjectFilePath(a.projectRoot), err))
+	} else if configs != nil {
+		a.runConfigSource = a.projectRoot
+		return configs, nil
+	}
 	if a.runOptions.configStore == nil {
 		return nil, nil
 	}
@@ -320,6 +317,12 @@ func (a *IDE) editRunConfig(config spring.RunConfig) {
 }
 
 func (a *IDE) saveRunConfigs(configs []spring.RunConfig) error {
+	if a.runConfigSource != "" {
+		if err := runconfig.Write(a.runConfigSource, configs); err != nil {
+			return fmt.Errorf("save %s: %w", runconfig.ProjectFilePath(a.runConfigSource), err)
+		}
+		return nil
+	}
 	if a.runOptions.configStore == nil {
 		return errors.New("run configuration storage is not configured")
 	}

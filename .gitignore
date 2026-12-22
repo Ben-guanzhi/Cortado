@@ -1,6 +1,8 @@
 # Build outputs and local tool/temp artifacts
 dist/
 dist-stage12/
+dist-bench/
+.bench-times
 .tmp/
 *.exe
 *.dll

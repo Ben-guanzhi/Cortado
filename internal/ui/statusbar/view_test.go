@@ -16,9 +16,10 @@ func TestSetStatus(t *testing.T) {
 		Modified: 3,
 		Line:     12,
 		Column:   8,
-		LSP:      "Ready",
+		// G8c (ADR-0018): the bar renders the LSP segment from LSPLabel.
+		LSPLabel: "Ready",
 		Build:    "Idle",
-		Notice:   "Saved",
+		Message:  "Saved",
 	})
 	got := bar.text.GetText(false)
 	for _, want := range []string{
@@ -63,7 +64,7 @@ func TestStateIndicators(t *testing.T) {
 
 func TestSetStatusEscapesUserTextAndDefaults(t *testing.T) {
 	bar := New().(*view)
-	bar.SetStatus(Status{Branch: "main[red]", Notice: "bad[blue]"})
+	bar.SetStatus(Status{Branch: "main[red]", Message: "bad[blue]"})
 	got := bar.text.GetText(false)
 	if !strings.Contains(got, "分支:"+tview.Escape("main[red]")) {
 		t.Fatalf("branch was not escaped: %q", got)
@@ -75,5 +76,26 @@ func TestSetStatusEscapesUserTextAndDefaults(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("default status = %q, want %q", got, want)
 		}
+	}
+}
+
+// TestDirtyIsNotTheGitCount pins the split ADR-0015 G5 made: Modified is the
+// number of changed files, Dirty is the unsaved buffer. Before the split, editing
+// a file in a project without a repository claimed "修改:1".
+func TestDirtyIsNotTheGitCount(t *testing.T) {
+	bar := New().(*view)
+	bar.SetStatus(Status{Branch: "main", Dirty: true, Modified: 2})
+	got := bar.text.GetText(false)
+	if !strings.Contains(got, "修改:2") {
+		t.Fatalf("status = %q, want the git count untouched by the dirty flag", got)
+	}
+	if !strings.Contains(got, "[#FFFF00]*[-]") {
+		t.Fatalf("status = %q, want a dirty marker", got)
+	}
+
+	bar.SetStatus(Status{Branch: "main", Dirty: false, Modified: 0})
+	got = bar.text.GetText(false)
+	if strings.Contains(got, "[#FFFF00]*[-]") {
+		t.Fatalf("clean status = %q, must not show a dirty marker", got)
 	}
 }

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "updated": "2026-12-12",
+  "note": "预算只报告不阻塞：bench.sh 输出 PASS/WARN 但从不使 CI 失败。调高任何预算值必须先有 docs/DECISIONS/ 的 ADR 说明理由；禁止删除场景或缩小规模。",
+  "budgets": [
+    {
+      "id": "binary-size",
+      "metric": "binary_size_bytes",
+      "op": "<=",
+      "value": 52428800,
+      "unit": "bytes",
+      "source": "make build 硬门禁（Makefile）"
+    },
+    {
+      "id": "cold-start",
+      "metric": "cold_start_ms_median",
+      "op": "<=",
+      "value": 100,
+      "unit": "ms",
+      "source": "bench.sh：gide -version 进程启动 10 次取中位数（进程初始化代理）"
+    },
+    {
+      "id": "first-frame",
+      "metric": "first_frame_ms",
+      "op": "<=",
+      "value": 300,
+      "unit": "ms",
+      "source": "TestIDEFirstFrameUnder300ms（冒烟集）"
+    },
+    {
+      "id": "steady-memory",
+      "metric": "steady_rss_mb",
+      "op": "<=",
+      "value": 200,
+      "unit": "MB",
+      "source": "bench.sh：pty 中运行 5s 后峰值 RSS（Linux/GNU time）"
+    },
+    {
+      "id": "large-file-memory",
+      "metric": "large_file_rss_mb",
+      "op": "<=",
+      "value": 350,
+      "unit": "MB",
+      "source": "bench.sh --large：项目内含 1GB 文件时 pty 运行峰值 RSS"
+    }
+  ]
+}

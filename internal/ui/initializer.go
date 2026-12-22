@@ -10,18 +10,12 @@ import (
 	"gide/internal/event"
 	"gide/internal/spring"
 	"gide/internal/ui/modal"
+	"gide/internal/viewmodel"
 )
 
 type initializerOptions struct {
 	generator spring.ProjectGenerator
 	target    string
-}
-
-func WithProjectInitializer(generator spring.ProjectGenerator, currentProjectPath string) Option {
-	return func(ide *IDE) {
-		ide.initializerOptions.generator = generator
-		ide.initializerOptions.target = filepath.Dir(currentProjectPath)
-	}
 }
 
 func (a *IDE) showNewProject() {
@@ -140,7 +134,7 @@ func (a *IDE) confirmGeneratedProjectGit(projectPath string) {
 }
 
 func (a *IDE) openGeneratedProject(projectPath string) {
-	if err := a.router.bus.Publish(a.inputCtx, event.Event{Type: event.ProjectOpened, Payload: projectPath}); err != nil {
+	if err := a.router.bus.Publish(a.inputCtx, event.Event{Type: event.ProjectOpened, Payload: viewmodel.Project{Name: filepath.Base(projectPath), Root: projectPath}}); err != nil {
 		a.setNotice(fmt.Errorf("open generated project: %w", err))
 		return
 	}

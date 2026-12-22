@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -138,4 +139,38 @@ func (a *terminal) queueUpdate(ctx context.Context, update func()) error {
 	defer a.active.Done()
 	a.application.QueueUpdateDraw(update)
 	return ctx.Err()
+}
+
+// queueUpdateWhenRunning is queueUpdate for long-lived consumers that start
+// before terminal.Run has flipped running. A caller that fires immediately at
+// startup (the git consumer publishes its first status before Run returns) would
+// otherwise get errUINotRunning and — treating any error as fatal — exit for the
+// whole session. So it retries while the UI merely has not started yet and only
+// gives up when the context is cancelled. closing is treated as fatal: the UI is
+// shutting down and must not be pumped.
+func (a *terminal) queueUpdateWhenRunning(ctx context.Context, update func()) error {
+	const retryDelay = 5 * time.Millisecond
+	for {
+		err := a.queueUpdate(ctx, update)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return err
+		}
+		a.mu.Lock()
+		closing := a.closing
+		a.mu.Unlock()
+		if closing {
+			return err
+		}
+		if !errors.Is(err, errUINotRunning) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(retryDelay):
+		}
+	}
 }

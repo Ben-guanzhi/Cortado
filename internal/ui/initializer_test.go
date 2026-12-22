@@ -13,6 +13,7 @@ import (
 	"gide/internal/event"
 	"gide/internal/git"
 	"gide/internal/spring"
+	"gide/internal/viewmodel"
 )
 
 func TestIDEInitializerWizardGeneratesInitializesGitAndReopensProject(t *testing.T) {
@@ -97,8 +98,13 @@ func TestIDEInitializerWizardGeneratesInitializesGitAndReopensProject(t *testing
 	}
 	select {
 	case notification := <-projectEvents.Events:
-		if notification.Payload != generatedProject {
-			t.Fatalf("opened project = %#v", notification.Payload)
+		// The payload is the renderer-neutral contract type (ADR-0015 §1, P3).
+		project, ok := notification.Payload.(viewmodel.Project)
+		if !ok {
+			t.Fatalf("opened project payload has type %T, want viewmodel.Project", notification.Payload)
+		}
+		if project.Root != generatedProject || project.Name != filepath.Base(generatedProject) {
+			t.Fatalf("opened project = %#v", project)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("ProjectOpened event was not published")

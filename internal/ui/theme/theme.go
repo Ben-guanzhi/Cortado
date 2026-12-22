@@ -1,3 +1,16 @@
+// Package theme is the TUI's colour adapter: it resolves the shared colour specs
+// (internal/syntax) into tcell colours.
+//
+// The vocabulary itself does NOT live here any more — it moved to
+// internal/syntax so that headless packages (editor-core, config) no longer
+// reach into internal/ui. This package keeps the historical exported API
+// (Token, Theme, Light, Dark, IDEA, Default, Resolve, ParseColor) so call sites
+// and the view layer are unchanged.
+//
+// Resolution deliberately goes through tcell.GetColor for colour names: tcell
+// renders the 16 basic names as terminal palette indexes (ColorRed == 9) and
+// extended names as truecolour. Building truecolour from RGB would silently
+// change what the terminal draws, so the spec stays a string until here.
 package theme
 
 import (
@@ -5,22 +18,28 @@ import (
 	"strings"
 
 	"github.com/gdamore/tcell/v2"
+
+	"gide/internal/syntax"
 )
 
-type Token string
+// Token aliases the shared vocabulary. Because it is a type alias, values are
+// interchangeable with syntax.Token and every existing call site keeps working.
+type Token = syntax.Token
 
+// Token constants are re-exported so the TUI layer keeps its historical
+// `theme.Keyword` spelling while the definition lives in internal/syntax.
 const (
-	Background Token = "background"
-	Foreground Token = "foreground"
-	Keyword    Token = "keyword"
-	String     Token = "string"
-	Comment    Token = "comment"
-	Annotation Token = "annotation"
-	Success    Token = "success"
-	Warning    Token = "warning"
-	Error      Token = "error"
-	Muted      Token = "muted"
-	Selection  Token = "selection"
+	Background = syntax.Background
+	Foreground = syntax.Foreground
+	Keyword    = syntax.Keyword
+	String     = syntax.String
+	Comment    = syntax.Comment
+	Annotation = syntax.Annotation
+	Success    = syntax.Success
+	Warning    = syntax.Warning
+	Error      = syntax.Error
+	Muted      = syntax.Muted
+	Selection  = syntax.Selection
 )
 
 type Theme struct {
@@ -28,99 +47,67 @@ type Theme struct {
 	Colors map[Token]tcell.Color
 }
 
-func Light() Theme {
-	return Theme{Name: "Light", Colors: map[Token]tcell.Color{
-		Background: tcell.ColorWhite, Foreground: tcell.ColorBlack,
-		Keyword: tcell.ColorBlue, String: tcell.ColorDarkGreen, Comment: tcell.ColorGray,
-		Annotation: tcell.ColorDarkGoldenrod, Success: tcell.ColorDarkGreen,
-		Warning: tcell.ColorDarkOrange, Error: tcell.ColorRed, Muted: tcell.ColorGray,
-		Selection: tcell.ColorLightSkyBlue,
-	}}
-}
+func Light() Theme { return mustFromPalette("Light", syntax.Light()) }
 
-func Dark() Theme {
-	return Theme{Name: "Dark", Colors: map[Token]tcell.Color{
-		Background: tcell.ColorBlack, Foreground: tcell.ColorWhite,
-		Keyword: tcell.ColorSkyblue, String: tcell.ColorLightGreen, Comment: tcell.ColorGray,
-		Annotation: tcell.ColorYellow, Success: tcell.ColorLightGreen,
-		Warning: tcell.ColorYellow, Error: tcell.ColorRed, Muted: tcell.ColorGray,
-		Selection: tcell.ColorDarkSlateGray,
-	}}
-}
+func Dark() Theme { return mustFromPalette("Dark", syntax.Dark()) }
 
-func IDEA() Theme {
-	return Theme{Name: "IDEA", Colors: map[Token]tcell.Color{
-		Background: tcell.NewRGBColor(43, 43, 43), Foreground: tcell.NewRGBColor(204, 204, 204),
-		Keyword: tcell.NewRGBColor(204, 120, 50), String: tcell.NewRGBColor(106, 135, 89),
-		Comment: tcell.NewRGBColor(128, 128, 128), Annotation: tcell.NewRGBColor(187, 181, 41),
-		Success: tcell.NewRGBColor(98, 151, 85), Warning: tcell.NewRGBColor(255, 198, 109),
-		Error: tcell.NewRGBColor(255, 85, 85), Muted: tcell.NewRGBColor(128, 128, 128),
-		Selection: tcell.NewRGBColor(33, 66, 31),
-	}}
-}
+func IDEA() Theme { return mustFromPalette("IDEA", syntax.IDEA()) }
 
 func Default() Theme { return Dark() }
 
+// Resolve selects a built-in theme, applies overrides, and returns tcell colours.
+// Validation (unknown theme, unknown token, bad colour spec) happens in
+// internal/syntax and is shared with the config layer.
 func Resolve(name string, overrides map[string]string) (Theme, error) {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "", "dark":
-		return applyOverrides(Dark(), overrides)
-	case "light":
-		return applyOverrides(Light(), overrides)
-	case "idea":
-		return applyOverrides(IDEA(), overrides)
-	default:
-		return Theme{}, fmt.Errorf("unknown theme %q (choose Dark, Light, or IDEA)", name)
+	palette, canonical, err := syntax.Resolve(name, overrides)
+	if err != nil {
+		return Theme{}, err
 	}
+	return fromPalette(canonical, palette)
 }
 
-func applyOverrides(base Theme, overrides map[string]string) (Theme, error) {
-	for token, value := range overrides {
-		kind := Token(strings.ToLower(token))
-		if _, ok := base.Colors[kind]; !ok {
-			return Theme{}, fmt.Errorf("unknown theme token %q", token)
-		}
-		color, err := ParseColor(value)
-		if err != nil {
-			return Theme{}, fmt.Errorf("theme token %q: %w", token, err)
-		}
-		base.Colors[kind] = color
-	}
-	return base, nil
-}
-
+// ParseColor parses "#rrggbb" or a supported colour name into a tcell colour.
 func ParseColor(value string) (tcell.Color, error) {
-	value = strings.TrimSpace(value)
-	if strings.HasPrefix(value, "#") {
-		if len(value) != 7 {
-			return tcell.ColorDefault, fmt.Errorf("invalid color %q", value)
+	return resolveSpec(value)
+}
+
+func fromPalette(name string, palette syntax.Palette) (Theme, error) {
+	colors := make(map[Token]tcell.Color, len(palette))
+	for token, spec := range palette {
+		color, err := resolveSpec(spec)
+		if err != nil {
+			return Theme{}, err
 		}
-		for _, char := range value[1:] {
-			if !strings.ContainsRune("0123456789abcdefABCDEF", char) {
-				return tcell.ColorDefault, fmt.Errorf("invalid color %q", value)
-			}
-		}
-		return tcell.NewHexColor(int32(parseHex(value[1:]))), nil
+		colors[token] = color
 	}
-	color := tcell.GetColor(strings.ToLower(value))
+	return Theme{Name: name, Colors: colors}, nil
+}
+
+// mustFromPalette is only used by the built-in palettes, whose specs are
+// compile-time constants and covered by internal/syntax tests.
+func mustFromPalette(name string, palette syntax.Palette) Theme {
+	theme, err := fromPalette(name, palette)
+	if err != nil {
+		panic("theme: built-in palette is invalid: " + err.Error())
+	}
+	return theme
+}
+
+func resolveSpec(spec string) (tcell.Color, error) {
+	normalized, err := syntax.ParseSpec(spec)
+	if err != nil {
+		return tcell.ColorDefault, err
+	}
+	if strings.HasPrefix(normalized, "#") {
+		rgb, err := syntax.RGBOf(normalized)
+		if err != nil {
+			return tcell.ColorDefault, err
+		}
+		return tcell.NewHexColor(int32(rgb.Uint32())), nil
+	}
+	color := tcell.GetColor(normalized)
 	if color == tcell.ColorDefault {
-		return tcell.ColorDefault, fmt.Errorf("invalid color %q", value)
+		return tcell.ColorDefault, fmt.Errorf("invalid color %q", spec)
 	}
 	return color, nil
-}
-
-func parseHex(value string) uint32 {
-	var result uint32
-	for _, char := range value {
-		result <<= 4
-		switch {
-		case char >= '0' && char <= '9':
-			result += uint32(char - '0')
-		case char >= 'a' && char <= 'f':
-			result += uint32(char-'a') + 10
-		default:
-			result += uint32(char-'A') + 10
-		}
-	}
-	return result
 }

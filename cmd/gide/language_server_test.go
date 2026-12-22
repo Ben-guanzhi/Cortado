@@ -76,3 +76,29 @@ func TestFailedLanguageServerReportsActivationError(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNewLanguageServerStaysOffForNonJavaProject(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if server := newLanguageServer(root); server != nil {
+		t.Fatalf("newLanguageServer = %v, want nil for a non-Java project", server)
+	}
+}
+
+func TestNewLanguageServerConstructsForJavaProject(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "src", "main", "java"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "src", "main", "java", "App.java"), []byte("class App {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if server := newLanguageServer(root); server == nil {
+		t.Fatal("newLanguageServer = nil, want a server for a Java project")
+	}
+}

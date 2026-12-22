@@ -12,15 +12,24 @@ import (
 
 	"gide/internal/keymap"
 	"gide/internal/spring"
-	"gide/internal/ui/theme"
+	"gide/internal/syntax"
 )
 
 type Config struct {
-	Theme          string                        `json:"theme"`
-	ThemeColors    map[string]string             `json:"themeColors,omitempty"`
-	RecentProjects []string                      `json:"recentProjects"`
-	Keymap         map[string]string             `json:"keymap"`
-	RunConfigs     map[string][]spring.RunConfig `json:"runConfigs"`
+	Theme          string            `json:"theme"`
+	ThemeColors    map[string]string `json:"themeColors,omitempty"`
+	RecentProjects []string          `json:"recentProjects"`
+	// RemoteProjects lists project paths previously opened in remote mode
+	// (`gide --remote`). It is the connection-info record for remote
+	// development (P3-3): reopening one of these paths spawns a gide-server
+	// child instead of a local session. Old configurations simply lack the
+	// field and load as empty (no migration needed).
+	RemoteProjects   []string                      `json:"remoteProjects,omitempty"`
+	Keymap           map[string]string             `json:"keymap"`
+	RunConfigs       map[string][]spring.RunConfig `json:"runConfigs"`
+	Language         string                        `json:"language,omitempty"`
+	Modules          map[string]bool               `json:"modules,omitempty"`
+	FirstRunComplete bool                          `json:"firstRunComplete"`
 }
 
 type Store interface {
@@ -47,7 +56,23 @@ func NewJSONStore(path string) *JSONStore {
 }
 
 func Defaults() Config {
-	return Config{Theme: "Dark", RecentProjects: []string{}, Keymap: map[string]string{}, RunConfigs: map[string][]spring.RunConfig{}}
+	return Config{
+		Theme:          "Dark",
+		RecentProjects: []string{},
+		Keymap:         map[string]string{},
+		RunConfigs:     map[string][]spring.RunConfig{},
+		Language:       "en",
+		Modules:        defaultModules(),
+	}
+}
+
+// defaultModules returns the module enable flags (all on by default).
+func defaultModules() map[string]bool {
+	return map[string]bool{
+		"terminal": true,
+		"git":      true,
+		"jdtls":    true,
+	}
 }
 
 func (s *JSONStore) Load(ctx context.Context) (Config, error) {
@@ -184,7 +209,7 @@ func (c *Config) normalize() error {
 	if c.Theme == "" {
 		c.Theme = "Dark"
 	}
-	if _, err := theme.Resolve(c.Theme, c.ThemeColors); err != nil {
+	if _, _, err := syntax.Resolve(c.Theme, c.ThemeColors); err != nil {
 		return err
 	}
 	if c.ThemeColors == nil {
@@ -193,11 +218,26 @@ func (c *Config) normalize() error {
 	if c.Keymap == nil {
 		c.Keymap = map[string]string{}
 	}
+	if c.Language == "" {
+		c.Language = "en"
+	}
+	if c.Modules == nil {
+		c.Modules = defaultModules()
+	} else {
+		for name, enabled := range defaultModules() {
+			if _, ok := c.Modules[name]; !ok {
+				c.Modules[name] = enabled
+			}
+		}
+	}
 	if c.RunConfigs == nil {
 		c.RunConfigs = map[string][]spring.RunConfig{}
 	}
 	if c.RecentProjects == nil {
 		c.RecentProjects = []string{}
+	}
+	if c.RemoteProjects == nil {
+		c.RemoteProjects = []string{}
 	}
 	if _, err := keymap.Resolve(c.Keymap); err != nil {
 		return err
@@ -212,6 +252,24 @@ func (c *Config) normalize() error {
 		recent = append(recent, path)
 	}
 	c.RecentProjects = recent
+	seenRemote := make(map[string]bool, len(c.RemoteProjects))
+	remote := make([]string, 0, len(c.RemoteProjects))
+	for _, path := range c.RemoteProjects {
+		if path == "" || seenRemote[path] {
+			continue
+		}
+		seenRemote[path] = true
+		remote = append(remote, path)
+	}
+	// A path marked remote that is no longer recent cannot be reopened via
+	// the UI; keep only entries that are still recent.
+	keptRemote := make([]string, 0, len(remote))
+	for _, path := range remote {
+		if seen[path] {
+			keptRemote = append(keptRemote, path)
+		}
+	}
+	c.RemoteProjects = keptRemote
 	for project, configs := range c.RunConfigs {
 		for index := range configs {
 			configs[index].Name = strings.TrimSpace(configs[index].Name)
@@ -232,6 +290,7 @@ func (c Config) clone() Config {
 	c.Keymap = cloneMap(c.Keymap)
 	c.ThemeColors = cloneMap(c.ThemeColors)
 	c.RecentProjects = append([]string{}, c.RecentProjects...)
+	c.RemoteProjects = append([]string{}, c.RemoteProjects...)
 	runConfigs := c.RunConfigs
 	c.RunConfigs = make(map[string][]spring.RunConfig, len(runConfigs))
 	for project, configs := range runConfigs {
@@ -270,6 +329,35 @@ func AddRecent(config Config, project string) Config {
 	}
 	config.RecentProjects = recent
 	return config
+}
+
+func AddRemote(config Config, project string) Config {
+	config = AddRecent(config, project)
+	remote := []string{project}
+	seen := map[string]bool{project: true}
+	for _, path := range config.RemoteProjects {
+		if path == "" || seen[path] {
+			continue
+		}
+		remote = append(remote, path)
+		seen[path] = true
+		if len(remote) == 10 {
+			break
+		}
+	}
+	config.RemoteProjects = remote
+	return config
+}
+
+// IsRemote reports whether project was previously opened in remote mode
+// (the connection-info record for remote development, P3-3).
+func (c Config) IsRemote(project string) bool {
+	for _, path := range c.RemoteProjects {
+		if path == project {
+			return true
+		}
+	}
+	return false
 }
 
 type RunConfigStore struct {

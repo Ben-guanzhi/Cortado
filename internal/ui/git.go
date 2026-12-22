@@ -10,32 +10,17 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 
+	"gide/internal/core/session"
 	"gide/internal/event"
 	"gide/internal/git"
 	"gide/internal/ui/modal"
+	"gide/internal/viewmodel"
 )
-
-const defaultGitPollInterval = 2 * time.Second
 
 type gitOptions struct {
 	service  git.Service
 	path     string
 	interval time.Duration
-}
-
-func WithGitService(service git.Service, repoPath string) Option {
-	return func(ide *IDE) {
-		ide.gitOptions.service = service
-		ide.gitOptions.path = repoPath
-	}
-}
-
-func WithGitPollInterval(interval time.Duration) Option {
-	return func(ide *IDE) {
-		if interval > 0 {
-			ide.gitOptions.interval = interval
-		}
-	}
 }
 
 type gitTaskResult struct {
@@ -47,32 +32,72 @@ func (a *IDE) startGit() {
 	if a.gitOptions.service == nil || a.gitOptions.path == "" {
 		return
 	}
-	interval := a.gitOptions.interval
-	if interval == 0 {
-		interval = defaultGitPollInterval
-	}
-	a.workers.Add(2)
+	// G6: the session owns the status *read*. The IDE wires the same service
+	// into the Host it already owns, so the poll goroutine lives there and the
+	// GUI can read the same facts; the adapter keeps only the event consumer
+	// (writes, modals, tree markers) and the post-operation refresh.
+	a.workers.Add(1)
 	ready := make(chan struct{})
 	go func() {
 		defer a.workers.Done()
 		a.consumeGitEvents(a.inputCtx, ready)
 	}()
 	<-ready
+	a.startGitPolling()
+}
+
+// startGitPolling hands the status read to the session and mirrors the Host's
+// snapshot onto the UI. The first read happens synchronously here so the first
+// frame after Run already has facts (the Host's own Start does the same for the
+// file set); afterwards the Host's poller updates the snapshot and the mirror
+// wakes on GitChanged.
+func (a *IDE) startGitPolling() {
+	if a.host == nil || a.gitOptions.service == nil {
+		return
+	}
+	// The TUI never calls Host.Start (it owns its own event loop), so the
+	// poller is started here on a context that lives as long as the IDE: Close
+	// cancels it through the Host's shutdown work.
+	if err := a.host.StartGitPoller(a.inputCtx); err != nil {
+		a.setGitNoticeNow(err.Error())
+		return
+	}
+	// The first read is synchronous, exactly as the old pollGit did before the
+	// first tick: callers (and tests) may inspect the first frame's git facts
+	// right after Run without waiting for the poll goroutine's first pass.
+	status, err := a.hostGitStatus(a.inputCtx)
+	if err != nil {
+		if a.inputCtx.Err() == nil {
+			a.setGitNoticeNow(err.Error())
+		}
+	} else {
+		_ = a.router.bus.Publish(a.inputCtx, event.Event{Type: event.GitStatusChanged, Payload: status})
+	}
+	a.workers.Add(1)
 	go func() {
 		defer a.workers.Done()
-		a.pollGit(a.inputCtx, interval)
+		a.mirrorGitStatus(a.inputCtx)
 	}()
 }
 
-func (a *IDE) pollGit(ctx context.Context, interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+// mirrorGitStatus wakes on every successful status change and copies the
+// snapshot onto the UI thread. It exits when the session context is cancelled,
+// which Close does; a cancelled mirror is not an error.
+func (a *IDE) mirrorGitStatus(ctx context.Context) {
 	for {
-		a.refreshGit(ctx)
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-a.host.GitChanged():
+		}
+		status := gitStatusFromProjection(a.host.GitStatus())
+		// The mirror starts before terminal.Run flips running, so a plain
+		// queueUpdate would fail once at startup and kill the mirror for the
+		// whole session; queueUpdateWhenRunning retries until the UI is up.
+		if err := a.terminal.queueUpdateWhenRunning(ctx, func() {
+			a.applyGitStatus(ctx, status)
+		}); err != nil {
+			return
 		}
 	}
 }
@@ -98,7 +123,10 @@ func (a *IDE) consumeGitEvents(ctx context.Context, ready chan<- struct{}) {
 			case event.GitStatusChanged:
 				switch payload := notification.Payload.(type) {
 				case git.RepositoryStatus:
-					if err := a.terminal.queueUpdate(ctx, func() { a.applyGitStatus(ctx, payload) }); err != nil {
+					// Same startup race as the mirror: the first status is
+					// published before terminal.Run flips running, and losing
+					// the consumer here would freeze git state for the session.
+					if err := a.terminal.queueUpdateWhenRunning(ctx, func() { a.applyGitStatus(ctx, payload) }); err != nil {
 						return
 					}
 				case statusError:
@@ -115,7 +143,11 @@ func (a *IDE) refreshGit(ctx context.Context) {
 	if a.gitOptions.service == nil {
 		return
 	}
-	status, err := a.gitOptions.service.Status(ctx, a.gitOptions.path)
+	// G6: the read goes through the session's poller so the Host owns the fact
+	// and the GUI sees the same snapshot. A failure is published as a notice
+	// (the Host keeps the previous snapshot), a success as a status event that
+	// the mirror applies on the UI thread.
+	status, err := a.hostGitStatus(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
 			_ = a.router.bus.Publish(ctx, event.Event{Type: event.GitStatusChanged, Payload: statusError{err}})
@@ -125,13 +157,110 @@ func (a *IDE) refreshGit(ctx context.Context) {
 	_ = a.router.bus.Publish(ctx, event.Event{Type: event.GitStatusChanged, Payload: status})
 }
 
+// hostGitStatus reads the status through the Host's poller and returns the
+// session's own projection. Without a Host (no project root) it falls back to
+// the adapter's service so the old call sites keep working.
+func (a *IDE) hostGitStatus(ctx context.Context) (git.RepositoryStatus, error) {
+	if a.host != nil {
+		if err := a.host.RefreshGit(ctx); err != nil {
+			return git.RepositoryStatus{}, err
+		}
+		return gitStatusFromProjection(a.host.GitStatus()), nil
+	}
+	return a.gitOptions.service.Status(ctx, a.gitOptions.path)
+}
+
+// gitStatusFromProjection turns the session's renderer-neutral snapshot back
+// into the git shape the event bus carries, because the remote server and the
+// event contract still speak git.RepositoryStatus.
+func gitStatusFromProjection(status viewmodel.GitStatus) git.RepositoryStatus {
+	result := git.RepositoryStatus{Branch: status.Branch, Ahead: status.Ahead, Behind: status.Behind}
+	for _, change := range status.Changed {
+		result.Files = append(result.Files, git.FileChange{Path: change.Path, Kind: changeKindFromLabel(change.Kind)})
+	}
+	return result
+}
+
+func changeKindFromLabel(kind string) git.ChangeKind {
+	switch kind {
+	case "staged":
+		return git.Staged
+	case "untracked":
+		return git.Untracked
+	case "deleted":
+		return git.Deleted
+	case "conflict":
+		return git.Conflict
+	default:
+		return git.Modified
+	}
+}
+
 type statusError struct{ error }
 
+// gitStatusAdapter translates between the session's own status type and
+// git.Service, so the IDE can hand its git service to the Host without the
+// service package leaking into the session (lint rule 5/8).
+type gitStatusAdapter struct {
+	service git.Service
+}
+
+func (g gitStatusAdapter) Status(ctx context.Context, repoPath string) (session.RepositoryStatus, error) {
+	status, err := g.service.Status(ctx, repoPath)
+	if err != nil {
+		return session.RepositoryStatus{}, err
+	}
+	return session.RepositoryStatus{
+		Branch: status.Branch,
+		Ahead:  status.Ahead,
+		Behind: status.Behind,
+		Files:  adaptFileChanges(status.Files),
+	}, nil
+}
+
+func adaptFileChanges(changes []git.FileChange) []session.FileChange {
+	result := make([]session.FileChange, 0, len(changes))
+	for _, change := range changes {
+		result = append(result, session.FileChange{Path: change.Path, Kind: changeKindLabel(change.Kind)})
+	}
+	return result
+}
+
+func changeKindLabel(kind git.ChangeKind) string {
+	switch kind {
+	case git.Staged:
+		return "staged"
+	case git.Untracked:
+		return "untracked"
+	case git.Deleted:
+		return "deleted"
+	case git.Conflict:
+		return "conflict"
+	default:
+		return "modified"
+	}
+}
+
 func (a *IDE) applyGitStatus(ctx context.Context, status git.RepositoryStatus) {
-	a.statusState.Branch = status.Branch
-	a.statusState.Modified = len(status.Files)
-	a.statusState.Ahead = status.Ahead
-	a.statusState.Behind = status.Behind
+	// G8b (ADR-0017): the status-bar counts come straight from the Host's
+	// projection -- the single source the GUI reads too -- instead of being
+	// recomputed from the git shape the event bus carries. The event payload is
+	// only used for what the projection does not carry (the tree's file list and
+	// conflict detection); both always agree because the projection is what the
+	// event was built from. With no Host the event is the only fact, so the
+	// payload stands in for it.
+	if a.host != nil {
+		projection := a.host.GitStatus()
+		a.statusState.Branch = projection.Branch
+		a.statusState.Modified = projection.Modified
+		a.statusState.Ahead = projection.Ahead
+		a.statusState.Behind = projection.Behind
+	} else {
+		a.statusState.Branch = status.Branch
+		a.statusState.Modified = len(status.Files)
+		a.statusState.Ahead = status.Ahead
+		a.statusState.Behind = status.Behind
+	}
 	if err := a.fileTreeView.SetGitChanges(ctx, status.Files); err != nil {
 		a.setNotice(err)
 		return
@@ -383,12 +512,155 @@ func (a *IDE) finishGitTask(operation string, err error) {
 }
 
 func (a *IDE) setGitNoticeNow(message string) {
-	a.statusState.Notice = message
+	a.statusState.Message = message
 	a.status.SetStatus(a.statusState)
 }
 
 func (a *IDE) setGitNotice(message string) {
 	_ = a.terminal.queueUpdate(a.inputCtx, func() { a.setGitNoticeNow(message) })
+}
+
+// showWorktrees manages linked git worktrees.
+func (a *IDE) showWorktrees() {
+	if !a.requireGit() {
+		return
+	}
+	a.workers.Add(1)
+	go func() {
+		defer a.workers.Done()
+		worktrees, err := a.gitOptions.service.Worktrees(a.inputCtx, a.gitOptions.path)
+		if err != nil {
+			a.finishGitTask("Worktrees", err)
+			return
+		}
+		entries := make([]modal.WorktreeEntry, 0, len(worktrees))
+		for _, worktree := range worktrees {
+			entries = append(entries, modal.WorktreeEntry{
+				Name:     worktree.Name,
+				Path:     worktree.Path,
+				Branch:   worktree.Branch,
+				Detached: worktree.Detached,
+			})
+		}
+		err = a.terminal.queueUpdate(a.inputCtx, func() {
+			a.openWorktreesModal(entries)
+		})
+		if err != nil && a.inputCtx.Err() == nil {
+			a.setGitNotice(err.Error())
+		}
+	}()
+}
+
+// openWorktreesModal shows the worktree manager; remove refreshes the list.
+func (a *IDE) openWorktreesModal(entries []modal.WorktreeEntry) {
+	primitive, modalErr := modal.Worktrees(a.inputCtx, entries, func(index int, action string, callbackErr error) {
+		a.presenter.Close()
+		if callbackErr != nil {
+			if !errors.Is(callbackErr, context.Canceled) {
+				a.setNotice(callbackErr)
+			}
+			return
+		}
+		switch action {
+		case "add":
+			a.showWorktreeAdd()
+		case "remove":
+			a.runGitTask("Remove worktree", func(ctx context.Context) error {
+				if err := a.gitOptions.service.RemoveWorktree(ctx, a.gitOptions.path, entries[index].Name, false); err != nil {
+					return err
+				}
+				a.setGitNotice(fmt.Sprintf("Removed worktree %s", entries[index].Name))
+				return a.refreshWorktrees()
+			})
+		}
+	})
+	if modalErr != nil {
+		a.setNotice(modalErr)
+		return
+	}
+	a.presenter.Show(a.inputCtx, primitive)
+}
+
+// showWorktreeAdd prompts for a path and creates the linked worktree.
+func (a *IDE) showWorktreeAdd() {
+	a.workers.Add(1)
+	go func() {
+		defer a.workers.Done()
+		err := a.terminal.queueUpdate(a.inputCtx, func() {
+			primitive, modalErr := modal.WorktreeAddPrompt(a.inputCtx, func(path string, callbackErr error) {
+				a.presenter.Close()
+				if callbackErr != nil {
+					if !errors.Is(callbackErr, context.Canceled) {
+						a.setNotice(callbackErr)
+					}
+					return
+				}
+				if path == "" {
+					return
+				}
+				a.runGitTask("Add worktree", func(ctx context.Context) error {
+					if _, err := a.gitOptions.service.AddWorktree(ctx, a.gitOptions.path, path, git.WorktreeAddOptions{}); err != nil {
+						return err
+					}
+					a.setGitNotice(fmt.Sprintf("Added worktree at %s", path))
+					return a.refreshWorktrees()
+				})
+			})
+			if modalErr != nil {
+				a.setNotice(modalErr)
+				return
+			}
+			a.presenter.Show(a.inputCtx, primitive)
+		})
+		if err != nil && a.inputCtx.Err() == nil {
+			a.setGitNotice(err.Error())
+		}
+	}()
+}
+
+// refreshWorktrees reloads the worktree manager after a mutation.
+func (a *IDE) refreshWorktrees() error {
+	worktrees, err := a.gitOptions.service.Worktrees(a.inputCtx, a.gitOptions.path)
+	if err != nil {
+		return err
+	}
+	entries := make([]modal.WorktreeEntry, 0, len(worktrees))
+	for _, worktree := range worktrees {
+		entries = append(entries, modal.WorktreeEntry{
+			Name:     worktree.Name,
+			Path:     worktree.Path,
+			Branch:   worktree.Branch,
+			Detached: worktree.Detached,
+		})
+	}
+	err = a.terminal.queueUpdate(a.inputCtx, func() {
+		a.openWorktreesModal(entries)
+	})
+	return err
+}
+
+// showCommitGraph renders a simplified git log --graph view in the bottom panel.
+func (a *IDE) showCommitGraph() {
+	if !a.requireGit() {
+		return
+	}
+	a.setGitNoticeNow("Loading commit graph…")
+	a.workers.Add(1)
+	go func() {
+		defer a.workers.Done()
+		commits, err := a.gitOptions.service.Log(a.inputCtx, a.gitOptions.path, git.MaxHistory)
+		if err != nil {
+			a.finishGitTask("Commit graph", err)
+			return
+		}
+		if err := a.terminal.queueUpdate(a.inputCtx, func() {
+			a.graph.SetText(git.RenderCommitGraph(commits))
+			a.setBottomPanel(a.graph)
+			a.setGitNoticeNow(fmt.Sprintf("Commit graph: %d commits", len(commits)))
+		}); err != nil && a.inputCtx.Err() == nil {
+			a.setGitNotice(err.Error())
+		}
+	}()
 }
 
 func (a *IDE) setBottomPanel(panel tview.Primitive) {
@@ -410,5 +682,106 @@ func (a *IDE) setBottomPanel(panel tview.Primitive) {
 		if box, ok := panel.(*tview.Table); ok {
 			box.SetBorder(true).SetTitle("Git History — Ctrl+H refreshes")
 		}
+	}
+}
+
+func (a *IDE) showStashList() {
+	if !a.requireGit() {
+		return
+	}
+	a.workers.Add(1)
+	go func() {
+		defer a.workers.Done()
+		stashes, err := a.gitOptions.service.Stashes(a.inputCtx, a.gitOptions.path)
+		if err != nil {
+			a.finishGitTask("Stashes", err)
+			return
+		}
+		entries := make([]modal.StashEntry, 0, len(stashes))
+		for _, stash := range stashes {
+			entries = append(entries, modal.StashEntry{
+				Index:   stash.Index,
+				Message: stash.Message,
+				Branch:  stash.Branch,
+				When:    stash.Time.Format("2006-01-02 15:04"),
+			})
+		}
+		err = a.terminal.queueUpdate(a.inputCtx, func() {
+			primitive, modalErr := modal.StashList(a.inputCtx, entries, func(index int, action string, callbackErr error) {
+				a.presenter.Close()
+				if callbackErr != nil {
+					if !errors.Is(callbackErr, context.Canceled) {
+						a.setNotice(callbackErr)
+					}
+					return
+				}
+				if index < 0 {
+					return
+				}
+				a.runGitTask(action, func(ctx context.Context) error {
+					switch action {
+					case "pop":
+						if err := a.gitOptions.service.StashPop(ctx, a.gitOptions.path, index); err != nil {
+							return err
+						}
+						a.setGitNotice(fmt.Sprintf("Restored stash@{%d}", index))
+					case "apply":
+						if err := a.gitOptions.service.StashApply(ctx, a.gitOptions.path, index); err != nil {
+							return err
+						}
+						a.setGitNotice(fmt.Sprintf("Applied stash@{%d}", index))
+					case "drop":
+						if err := a.gitOptions.service.StashDrop(ctx, a.gitOptions.path, index); err != nil {
+							return err
+						}
+						a.setGitNotice(fmt.Sprintf("Dropped stash@{%d}", index))
+					}
+					return nil
+				})
+			})
+			if modalErr != nil {
+				a.setNotice(modalErr)
+				return
+			}
+			if err := a.presenter.Show(a.inputCtx, primitive); err != nil {
+				a.setNotice(err)
+			}
+		})
+		if err != nil && a.inputCtx.Err() == nil {
+			a.setGitNotice(err.Error())
+		}
+	}()
+}
+
+func (a *IDE) showStashPush() {
+	if !a.requireGit() {
+		return
+	}
+	primitive, modalErr := modal.StashPush(a.inputCtx, func(selection modal.StashPushSelection, callbackErr error) {
+		a.presenter.Close()
+		if callbackErr != nil {
+			if !errors.Is(callbackErr, context.Canceled) {
+				a.setNotice(callbackErr)
+			}
+			return
+		}
+		a.runGitTask("Stash", func(ctx context.Context) error {
+			hash, err := a.gitOptions.service.Stash(ctx, a.gitOptions.path, git.StashOptions{
+				Message:          selection.Message,
+				IncludeUntracked: selection.IncludeUntracked,
+			})
+			if err != nil {
+				return err
+			}
+			a.setGitNotice(fmt.Sprintf("Stashed %s", hash.String()[:7]))
+			return nil
+		})
+	})
+	if modalErr != nil {
+		a.setNotice(modalErr)
+		return
+	}
+	if err := a.presenter.Show(a.inputCtx, primitive); err != nil {
+		a.setNotice(err)
 	}
 }

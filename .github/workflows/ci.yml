@@ -23,10 +23,16 @@ jobs:
           fi
       - name: vet
         run: go vet ./...
+      - name: Boundary lint (editor view coupling enforced)
+        run: bash scripts/lint-boundary.sh
       - name: build
         run: go build ./...
       - name: test
-        run: go test -race -cover -covermode=atomic -coverprofile=coverage.out ./...
-        echo "coverage: $(go tool cover -func=coverage.out | tail -1)"
+        run: |
+          go test -race -cover -covermode=atomic -coverprofile=coverage.out ./...
+          echo "coverage: $(go tool cover -func=coverage.out | tail -1)"
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: perf budget report (advisory)
+        continue-on-error: true
+        run: make bench

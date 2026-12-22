@@ -30,24 +30,23 @@ func (a *IDE) requestCompletion() {
 		a.setNotice(errors.New("open a source file before requesting completion"))
 		return
 	}
-	revision := a.documentRevision
+	revision := a.documentRevision()
 	navigation := a.navigationRevision
 	position := lspPosition(text, component.CursorPosition())
 	a.workers.Add(1)
 	go func() {
 		defer a.workers.Done()
-		a.documents.mu.Lock()
-		err := a.documents.applyLocked(a.inputCtx, path, text)
 		var list protocol.CompletionList
-		if err == nil {
-			list, err = a.languageServer.Completion(a.inputCtx, protocol.DocumentURI(uri.File(path)), position)
-		}
-		a.documents.mu.Unlock()
+		err := a.documents.Do(a.inputCtx, path, text, func() error {
+			var requestErr error
+			list, requestErr = a.languageServer.Completion(a.inputCtx, protocol.DocumentURI(uri.File(path)), position)
+			return requestErr
+		})
 		if ctx := a.inputCtx; ctx.Err() != nil {
 			return
 		}
 		_ = a.terminal.queueUpdate(a.inputCtx, func() {
-			if navigation != a.navigationRevision || revision != a.documentRevision || a.activeEditor != component || a.presenter.IsActive() {
+			if navigation != a.navigationRevision || revision != a.documentRevision() || a.activeEditor != component || a.presenter.IsActive() {
 				return
 			}
 			if err != nil {
@@ -78,7 +77,7 @@ func (a *IDE) showCompletion(component *editorui.Component, items []protocol.Com
 		if selected < 0 {
 			return
 		}
-		if revision != a.documentRevision || a.activeEditor != component {
+		if revision != a.documentRevision() || a.activeEditor != component {
 			a.setNotice(errors.New("completion result is stale"))
 			return
 		}
@@ -206,21 +205,20 @@ func (a *IDE) requestDefinition() {
 		a.setNotice(errors.New("open a source file before navigating"))
 		return
 	}
-	revision := a.documentRevision
+	revision := a.documentRevision()
 	navigation := a.navigationRevision
 	position := lspPosition(text, component.CursorPosition())
 	a.workers.Add(1)
 	go func() {
 		defer a.workers.Done()
-		a.documents.mu.Lock()
-		err := a.documents.applyLocked(a.inputCtx, path, text)
 		var locations []protocol.Location
-		if err == nil {
-			locations, err = a.languageServer.Definition(a.inputCtx, protocol.DocumentURI(uri.File(path)), position)
-		}
-		a.documents.mu.Unlock()
+		err := a.documents.Do(a.inputCtx, path, text, func() error {
+			var requestErr error
+			locations, requestErr = a.languageServer.Definition(a.inputCtx, protocol.DocumentURI(uri.File(path)), position)
+			return requestErr
+		})
 		_ = a.terminal.queueUpdate(a.inputCtx, func() {
-			if navigation != a.navigationRevision || revision != a.documentRevision || a.activeEditor != component || a.presenter.IsActive() {
+			if navigation != a.navigationRevision || revision != a.documentRevision() || a.activeEditor != component || a.presenter.IsActive() {
 				return
 			}
 			if err != nil {
@@ -262,6 +260,19 @@ func (a *IDE) chooseDefinition(component *editorui.Component, locations []protoc
 	}
 }
 
+// statDefinitionSource checks definition source availability: the injected
+// FileAccess in remote mode, the local stat in local mode.
+func (a *IDE) statDefinitionSource(path string) (editorui.FileInfo, error) {
+	if a.files != nil {
+		return a.files.Stat(a.inputCtx, path)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return editorui.FileInfo{Exists: false}, nil
+	}
+	return editorui.FileInfo{Exists: true, IsDir: info.IsDir(), Size: info.Size()}, nil
+}
+
 func (a *IDE) navigateToDefinition(component *editorui.Component, location protocol.Location) {
 	filename := location.URI.Filename()
 	line := int(location.Range.Start.Line) + 1
@@ -271,8 +282,8 @@ func (a *IDE) navigateToDefinition(component *editorui.Component, location proto
 		a.application.SetFocus(a.editor)
 		return
 	}
-	info, err := os.Stat(filename)
-	if err != nil || !info.Mode().IsRegular() {
+	info, _ := a.statDefinitionSource(filename)
+	if !info.Exists || info.IsDir {
 		a.setNotice(fmt.Errorf("definition source is not available: %s", filename))
 		return
 	}

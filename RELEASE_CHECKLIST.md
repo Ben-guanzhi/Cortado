@@ -9,7 +9,9 @@
 
 ## 构建
 
-固定使用 Go 1.22.12。tree-sitter 依赖 CGO，不能设置 `CGO_ENABLED=0`。
+工具链以 `go.mod` 的 `go`/`toolchain` 指令为准（当前 `go 1.26.0` / `toolchain go1.27.4`）；
+不要在命令里固定 `GOTOOLCHAIN`（固定旧版本会让本地 `make check` 直接失败，而 CI 因读取
+go.mod 仍为绿）。tree-sitter 依赖 CGO，不能设置 `CGO_ENABLED=0`。
 
 | GOOS | GOARCH | 原生构建命令 | 非原生构建额外变量 |
 | --- | --- | --- | --- |
@@ -28,6 +30,57 @@
 gide -version
 GoIDE x.y.z (built YYYY-MM-DDTHH:MM:SSZ)
 ```
+
+## GUI 适配器（gide-gui，预览）
+
+GUI 是独立的嵌套 Go 模块（`gui/`，`module gide/gui`），**不并入**默认 `make build`
+的六平台产物与体积门禁（ADR-0012 §3、ADR-0013 §2）。它依赖 CGO 与系统 GL/EGL，
+因此不进入 `make check`（该目标必须在无 CGO/GL 的机器上可跑），改用独立入口：
+
+```sh
+make check-gui    # gui/ 的 lint + vet + test + build，产物 dist/gide-gui
+cd gui && go build -o ../dist/gide-gui .   # 或手工构建（Windows: gide-gui.exe）
+```
+
+- 每平台需要对应 C 工具链：Windows = MinGW-w64，Linux = X11/Wayland + EGL，macOS = Metal；
+- 当前为**只读预览**（文件树/文档/视口/状态栏/git 标记），无编辑写回与 LSP 客户端；
+- 体积、启动、内存预算按构建目标分账，不与 TUI 共用 `docs/perf-budgets.json` 的口径
+  （ADR-0012 §5）；GUI 预算条目待有 CI 口径的 `scripts/perf` 数据后再登记。
+
+## 应用内自更新通道（P4-1，ADR-0010）
+
+`gide update` 从发布目录拉取 `manifest.json` + `manifest.sig`（Ed25519 分离
+签名），下载后核验 SHA-256，原子替换自身。发布步骤：
+
+1. **一次性设密**（维护者离线保存私钥）：
+   ```sh
+   go run ./cmd/gide-release keygen
+   ```
+   公钥编入每个发布二进制（ldflags），私钥只经环境进入签名工具、绝不入库：
+   ```sh
+   go build -ldflags "-s -w -X main.version=1.2.3 -X gide/internal/update.DefaultPublicKeyHex=<公钥hex>" ...
+   ```
+2. **每个平台生成清单与签名**（`GIDE_RELEASE_PRIVKEY` 传私钥）：
+   ```sh
+   go run ./cmd/gide-release manifest --binary dist/windows-amd64/gide.exe \
+       --version 1.2.3 --url https://<host>/cortado/gide/1.2.3/gide.exe
+   GIDE_RELEASE_PRIVKEY=<hex> go run ./cmd/gide-release sign \
+       --manifest dist/windows-amd64/manifest.json
+   ```
+3. **上传平台目录**：`gide-*`、`manifest.json`、`manifest.sig` 三件套同目录。
+4. **验收**：`GIDE_UPDATE_URL=<目录> GIDE_UPDATE_PUBKEY=<hex> gide update --check`
+   报告更新可用；真实 apply 用 `--target` 副本验证哈希一致、替换后可运行。
+
+约束与已知限制：
+
+- 私钥只从 `--privkey-hex` / `GIDE_RELEASE_PRIVKEY` 进入，绝不写入仓库、
+  绝不编入发布二进制；`gide-release` 是维护者侧工具，与用户二进制分开构建。
+- manifest 字段顺序由 `encoding/json` 固定（version/url/sha256），签名只覆盖
+  服务端原样提供的字节；改字段即破坏旧签名，须先升级工具再重签。
+- 密钥轮换：新版本用新公钥签名后，**旧二进制无法用新签名自更新**（公钥在
+  构建期固定）——轮换意味着一次手工重装新版，公钥随新版重测。
+- 未嵌入公钥的构建 `gide update` fail-closed 报错（`self-update is
+  unconfigured`），不静默跳过。
 
 ## 内嵌 JDT-LS 配置来源
 
@@ -122,7 +175,7 @@ Windows amd64 本机补充验证（2026-11-27）：
 GIDE_TEST_JAVA=/path/to/java \
 GIDE_TEST_RUNTIME_ARCHIVE=/path/to/runtime.zip \
 GIDE_TEST_SPRING_VSIX=/path/to/VMware.vscode-spring-boot-1.58.0.vsix \
-GOWORK=off GOTOOLCHAIN=go1.22.12 \
+GOWORK=off \
 go test -count=1 -timeout 180s -run 'Test(Official|RealJDTLS)' -v ./internal/lsp
 ```
 
@@ -131,16 +184,16 @@ go test -count=1 -timeout 180s -run 'Test(Official|RealJDTLS)' -v ./internal/lsp
 ```sh
 GIDE_TEST_MAVEN=/path/to/mvn \
 GIDE_TEST_MAVEN_REPO=/path/to/writable/repository \
-GOWORK=off GOTOOLCHAIN=go1.22.12 \
+GOWORK=off \
 go test -count=1 -timeout 420s -run '^TestMavenCompileIntegration$' -v ./internal/build
 
 GIDE_TEST_GRADLE=/path/to/gradle \
-GOWORK=off GOTOOLCHAIN=go1.22.12 \
+GOWORK=off \
 go test -count=1 -timeout 420s -run '^TestGradleCompileIntegration$' -v ./internal/build
 
 GIDE_TEST_SPRING_MAVEN=/path/to/mvn \
 GIDE_TEST_MAVEN_REPO=/path/to/writable/repository \
-GOWORK=off GOTOOLCHAIN=go1.22.12 \
+GOWORK=off \
 go test -count=1 -timeout 420s -run '^TestSpringBootMavenRunIntegration$' -v ./internal/spring
 ```
 

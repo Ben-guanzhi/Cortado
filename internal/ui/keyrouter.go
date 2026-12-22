@@ -34,6 +34,12 @@ const (
 	NewProject          = keymap.NewProject
 	CycleTheme          = keymap.CycleTheme
 	RecentProjects      = keymap.RecentProjects
+	SearchEverywhere    = keymap.SearchEverywhere
+	StashPush           = keymap.StashPush
+	StashList           = keymap.StashList
+	ReconnectRemote     = keymap.ReconnectRemote
+	HistoryGraph        = keymap.HistoryGraph
+	Worktrees           = keymap.Worktrees
 )
 
 type Key struct {

@@ -2,9 +2,11 @@ package ui
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -12,6 +14,7 @@ import (
 	"gide/internal/config"
 	"gide/internal/event"
 	"gide/internal/ui/theme"
+	"gide/internal/viewmodel"
 )
 
 func TestIDEThemeCycleRepaintsAndPersists(t *testing.T) {
@@ -19,8 +22,14 @@ func TestIDEThemeCycleRepaintsAndPersists(t *testing.T) {
 	defer bus.Close(context.Background())
 	store := config.NewJSONStore(filepath.Join(t.TempDir(), "config.json"))
 	settings := config.Defaults()
+	settings.FirstRunComplete = true
 	settings.Theme = "Light"
 	settings.ThemeColors = map[string]string{"keyword": "#123456"}
+	themeEvents, err := bus.Subscribe(context.Background(), event.ThemeChanged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer themeEvents.Unsubscribe()
 	application, screen := simulationIDEApplication(t)
 	ide := newIDE("spring-app", bus, application, WithSettings(store, settings, t.TempDir(), nil))
 	application.SetRoot(ide.pages, true).SetFocus(ide.fileTree).SetInputCapture(ide.routeInput)
@@ -40,6 +49,21 @@ func TestIDEThemeCycleRepaintsAndPersists(t *testing.T) {
 	waitForState(t, ide, func() bool { return ide.colors.Name == "IDEA" })
 	if editor.GetBackgroundColor() != ide.colors.Colors[theme.Background] {
 		t.Fatal("editor theme was not repainted")
+	}
+	// The published palette is the neutral contract type and still carries the
+	// user's overrides (ADR-0015 §1, P1): a subscriber must be able to resolve
+	// the exact same colours without seeing a tcell value.
+	select {
+	case notification := <-themeEvents.Events:
+		selection, ok := notification.Payload.(viewmodel.Theme)
+		if !ok {
+			t.Fatalf("theme payload has type %T, want viewmodel.Theme", notification.Payload)
+		}
+		if selection.Selected() != "IDEA" || selection.Overrides["keyword"] != "#123456" {
+			t.Fatalf("theme payload = %#v", selection)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("ThemeChanged event was not published")
 	}
 	tree := ide.fileTree.(*tview.TreeView)
 	if tree.GetBackgroundColor() != ide.colors.Colors[theme.Background] {
@@ -72,8 +96,8 @@ func TestIDERecentProjectsAndInvalidKeymapFallback(t *testing.T) {
 	result := make(chan error, 1)
 	go func() { result <- ide.Run(ctx) }()
 	waitForRunning(t, ide.terminal)
-	if !strings.Contains(ide.statusState.Notice, "using defaults") {
-		t.Fatalf("notice = %q", ide.statusState.Notice)
+	if !strings.Contains(ide.statusState.Message, "using defaults") {
+		t.Fatalf("notice = %q", ide.statusState.Message)
 	}
 	screen.InjectKey(tcell.KeyCtrlO, 0, tcell.ModNone)
 	waitForState(t, ide, func() bool { return ide.presenter.IsActive() })
@@ -92,5 +116,69 @@ func TestIDERecentProjectsAndInvalidKeymapFallback(t *testing.T) {
 	screen.InjectKey(tcell.KeyCtrlC, 0, tcell.ModNone)
 	if err := receiveResult(t, result); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestIDERequiresFirstRunSetup(t *testing.T) {
+	bus := event.New(16)
+	defer bus.Close(context.Background())
+	store := config.NewJSONStore(filepath.Join(t.TempDir(), "config.json"))
+	application, screen := simulationIDEApplication(t)
+	ide := newIDE("spring-app", bus, application, WithSettings(store, config.Defaults(), t.TempDir(), nil))
+	application.SetRoot(ide.pages, true).SetFocus(ide.fileTree).SetInputCapture(ide.routeInput)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- ide.Run(ctx) }()
+	waitForState(t, ide, func() bool { return ide.presenter.IsActive() })
+	screen.InjectKey(tcell.KeyEnter, 0, tcell.ModNone)
+	waitForState(t, ide, func() bool { return !ide.presenter.IsActive() })
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		loaded, err := store.Load(context.Background())
+		if err == nil && loaded.FirstRunComplete {
+			if loaded.Theme != "Dark" {
+				t.Fatalf("theme changed unexpectedly: %q", loaded.Theme)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("first-run setup was not persisted")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestIDEOpenInitialFileAfterStartup(t *testing.T) {
+	bus := event.New(16)
+	defer bus.Close(context.Background())
+	file := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(file, []byte("initial content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	application, screen := simulationIDEApplication(t)
+	ide := newIDE("spring-app", bus, application,
+		WithSettings(config.NewJSONStore(filepath.Join(t.TempDir(), "config.json")), config.Defaults(), t.TempDir(), nil),
+		WithInitialFile(file),
+	)
+	ide.settingsOptions.config.FirstRunComplete = true
+	application.SetRoot(ide.pages, true).SetFocus(ide.fileTree).SetInputCapture(ide.routeInput)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- ide.Run(ctx) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if ide.activeEditor.Path() == file {
+			screen.InjectKey(tcell.KeyCtrlC, 0, tcell.ModNone)
+			if err := receiveResult(t, result); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("initial file was not opened")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
