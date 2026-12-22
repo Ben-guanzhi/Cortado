@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Added
 - 状态双轨收敛（ADR-0017 G8）：LSP 阶段展示拼写统一为 `Host.LSPLabel()`（细
   `ActivationLabel`，无 server 为 "Java off"），`viewmodel.Status` 新增共享展示字段
