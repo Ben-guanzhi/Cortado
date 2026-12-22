@@ -423,7 +423,8 @@ git 字段回到空。
   `viewmodel.Status.LSPLabel` 为两适配器共享的展示字段；TUI 状态栏计数改直读
   `Host.GitStatus()` 投影，不再走 `git.RepositoryStatus` 往返。**剩余待做**：
   GUI 尚无 LSP 客户端注入点（投影通路已通，接客户端是后续阶段）；
-  `statusbar.Status` 与 `viewmodel.Status` 的结构统一（G8c）排期外。
+  `statusbar.Status` 与 `viewmodel.Status` 的结构统一（G8c）已由 ADR-0018 完成
+  （2026-12-21，`statusbar.Status` 退化为 `viewmodel.Status` 的类型别名）。
 - **已知代价**：`Frame.Git` 与 `Status` 的 git 字段是**有意重复**
   （树打标记要文件列表，状态栏要计数，分两次读会让两者在一帧内不一致）。
 

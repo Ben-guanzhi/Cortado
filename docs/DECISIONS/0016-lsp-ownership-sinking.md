@@ -1,6 +1,6 @@
 # ADR-0016：LSP 进程与诊断所有权下沉到 `internal/core/session`（G7）
 
-- 状态：proposed（AI 起草，待人类批准方向）
+- 状态：implemented（G7a–G7d 2026-12-19，见 §执行记录）
 - 日期：2026-12-19
 - 决策者：AI 起草；人类批准方向（参照 ADR-0014「AI 起草、人类批准方向」先例）
 - 涉及层级：L1 共享核心（`internal/core/session`）、L3 宿主适配（`internal/ui`、`gui/`）

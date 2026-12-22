@@ -71,7 +71,7 @@
 | # | 改动 | 参照 |
 |---|---|---|
 | P2-1 ✅ | **Search Everywhere 式**快速框（TUI 单输入框：文件名/符号/动作三类结果，路由层已有 Action 枚举可直接复用）。已实现：`SearchEverywhere` 动作（Ctrl+E），文件索引有界走查 + LSP 符号（服务器就绪时）+ 动作清单，Enter 跳转 / Esc 取消，脏文件走原生未保存对话框。**文件树本身仍是占位实现**（只显示 Git 变更节点），本次未改——搜索是首个真实文件索引来源，后续 P2-2 可复用 `projectFiles` | OpenIDEA/Lithe |
-| P2-2 | Git 补强：stash、`git worktree` 管理（Lithe 的一等公民）、提交图简化视图（终端渲染） | Lithe/Winc |
+| P2-2 ✅ | Git 补强：stash、`git worktree` 管理（Lithe 的一等公民）、提交图简化视图（终端渲染）——子项 P2-2a/b/c 均已交付（见下） | Lithe/Winc |
 | P2-2a ✅ | **stash（完整）**：服务接口 + 纯 plumbing git 操作层（见上行 + ADR-0007）+ UI 接线：`StashPush`（Ctrl+Shift+S，消息输入 + u 切换 untracked）与 `StashList`（Ctrl+Shift+D，列表 Enter=pop / a=apply / d=drop），全部经 worker goroutine + presenter | Lithe/Winc |
 | P2-2b ✅ | **worktree 管理（git 操作层）**：`Worktrees/AddWorktree/RemoveWorktree`（`internal/git/worktree.go`，纯 plumbing 已拍板）：写 `.git/worktrees/<name>/{HEAD,gitdir,commondir,index}` 元数据 + worktree 根 `.git` 指针文件，检出走树遍历写文件（不碰 index）；列表跳过失效元数据（同 `git worktree list`），拒绝主仓内路径；删除移除元数据与管理引用。UI：`Worktrees`（Ctrl+Shift+W）管理面板，'a' 添加（路径输入）/'d' 删除，变更后自动刷新列表 | Lithe |
 | P2-2c ✅ | **提交图简化视图（终端渲染）**：`RenderCommitGraph`（`internal/git/commitgraph.go`）把 `Log` 结果渲染为 git log --graph 风格 ASCII 图（首父链竖线 '*' 列，merge 开侧列并画 '\|' 连接，侧道结束画 '/'）；`HistoryGraph` 快捷键 Ctrl+Shift+H 在底部面板展示。合并拓扑下侧道关闭为启发式（hash→列映射无法表达一提交多列），复杂 DAG 形状以 git CLI 为准 | Lithe/Winc |
