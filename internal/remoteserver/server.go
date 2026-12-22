@@ -707,6 +707,10 @@ func (s *Server) handleGitStash(ctx context.Context, params json.RawMessage) (js
 		Paths     []string `json:"paths"`
 		Untracked bool     `json:"untracked"`
 		Message   string   `json:"message"`
+		Author    *struct {
+			Name  string `json:"name"`
+			Email string `json:"email"`
+		} `json:"author"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, remoteproto.NewError(remoteproto.CodeInvalidParams, "%v", err)
@@ -715,9 +719,11 @@ func (s *Server) handleGitStash(ctx context.Context, params json.RawMessage) (js
 		return nil, remoteproto.NewError(remoteproto.CodeInvalidParams,
 			"stash by paths is not supported in protocol v0.1")
 	}
-	hash, err := s.gitService.Stash(ctx, s.root, git.StashOptions{
-		Message: p.Message, IncludeUntracked: p.Untracked,
-	})
+	options := git.StashOptions{Message: p.Message, IncludeUntracked: p.Untracked}
+	if p.Author != nil {
+		options.Author = object.Signature{Name: p.Author.Name, Email: p.Author.Email}
+	}
+	hash, err := s.gitService.Stash(ctx, s.root, options)
 	if err != nil {
 		return nil, remoteGitError("stash", err)
 	}

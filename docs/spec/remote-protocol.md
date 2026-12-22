@@ -86,7 +86,7 @@
 | `remote.git.checkout` | `{branch, create?}` | `{}` |
 | `remote.git.log` | `{limit?}` | `{commits: [{hash, author, message, time}]}` |
 | `remote.git.stashes` | `{}` | `{stashes: [{index, hash, message, time}]}` |
-| `remote.git.stash` | `{untracked?, message?}`（v0.1 不支持 paths，传了返回 InvalidParams） | `{hash}` |
+| `remote.git.stash` | `{untracked?, message?, author?}`（v0.1 不支持 paths，传了返回 InvalidParams；author 可选，缺省走 server 全局 Git identity） | `{hash}` |
 | `remote.git.stashApply` | `{index}` | `{}` |
 | `remote.git.stashPop` | `{index}` | `{}` |
 | `remote.git.stashDrop` | `{index}` | `{}` |

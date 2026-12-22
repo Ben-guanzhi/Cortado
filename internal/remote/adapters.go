@@ -166,6 +166,9 @@ func (s *gitService) Stashes(ctx context.Context, _ string) ([]git.StashInfo, er
 
 func (s *gitService) Stash(ctx context.Context, _ string, opts git.StashOptions) (plumbing.Hash, error) {
 	params := map[string]any{"untracked": opts.IncludeUntracked, "message": opts.Message}
+	if opts.Author.Name != "" || opts.Author.Email != "" {
+		params["author"] = map[string]string{"name": opts.Author.Name, "email": opts.Author.Email}
+	}
 	var result struct {
 		Hash string `json:"hash"`
 	}
