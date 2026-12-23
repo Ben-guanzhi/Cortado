@@ -55,17 +55,35 @@ type Document struct {
 // Empty reports whether there is anything to draw.
 func (d Document) Empty() bool { return len(d.Lines) == 0 }
 
+// TextEdit is one replacement request from an adapter to the session (ADR-0019
+// G9). It replaces the half-open range [Start, End) with Text; an empty range is
+// an insertion and an empty Text is a deletion. Lines are 0-based buffer lines
+// and columns count runes, not bytes, so the adapter never needs to know how
+// the core stores the text. Out-of-range positions are clamped, which keeps a
+// key that raced a refresh from corrupting the buffer.
+type TextEdit struct {
+	StartLine   int
+	StartColumn int
+	EndLine     int
+	EndColumn   int
+	Text        string
+}
+
 // Viewport is the only scroll/selection state an adapter owns: which buffer line
-// is at the top of the pane and which line is selected. It is deliberately
-// arithmetic-only so the TUI and the GUI navigate identically and the behaviour
-// can be pinned without a window (see viewport_test.go).
+// is at the top of the pane, which line is selected, and the caret column when
+// the front end accepts edits. It is deliberately arithmetic-only so the TUI and
+// the GUI navigate identically and the behaviour can be pinned without a window
+// (see viewport_test.go).
 //
 // Indices are 0-based buffer lines; Rows is how many lines the pane fits. A zero
 // Rows is treated as one, so a not-yet-measured pane still moves predictably.
+// Column is a 0-based rune caret column; the core echoes it because it does not
+// own line lengths (the adapter clamps against the line it displays).
 type Viewport struct {
 	FirstLine int // 0-based index of Lines[0] in the buffer
 	Cursor    int // 0-based index of the selected line
 	Rows      int // visible line count
+	Column    int // 0-based rune caret column (adapter-clamped, core-echoed)
 }
 
 // Clamp folds a viewport into the bounds of a buffer of total lines, keeping the
@@ -74,6 +92,9 @@ type Viewport struct {
 func (v Viewport) Clamp(total int) Viewport {
 	if total <= 0 {
 		return Viewport{}
+	}
+	if v.Column < 0 {
+		v.Column = 0
 	}
 	rows := v.Rows
 	if rows < 1 {

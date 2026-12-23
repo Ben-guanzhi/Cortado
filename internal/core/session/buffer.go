@@ -127,6 +127,129 @@ func (b *Buffer) SetText(text string) bool {
 	return b.dirty
 }
 
+// ApplyEdit replaces a range of the live buffer with text and reports whether
+// the buffer is dirty (ADR-0019 G9). Lines are 0-based and columns count runes;
+// positions outside the buffer are clamped rather than rejected, so a keystroke
+// that raced a refresh edits the nearest valid spot instead of failing silently.
+//
+// The edit preserves the file's line-ending style: splitting a CRLF line keeps
+// CRLF on every inserted line, and joining lines drops both bytes of the erased
+// terminator. It returns ErrNoFile when nothing is open.
+func (b *Buffer) ApplyEdit(edit viewmodel.TextEdit) (bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.path == "" {
+		return false, ErrNoFile
+	}
+	lines := splitLineParts(b.text)
+	startLine := clampLine(edit.StartLine, len(lines))
+	endLine := clampLine(edit.EndLine, len(lines))
+	startCol := clampColumn(edit.StartColumn, lines[startLine].content)
+	endCol := clampColumn(edit.EndColumn, lines[endLine].content)
+	if startLine > endLine || (startLine == endLine && startCol > endCol) {
+		startLine, endLine = endLine, startLine
+		startCol, endCol = endCol, startCol
+	}
+
+	startRunes := []rune(lines[startLine].content)
+	endRunes := []rune(lines[endLine].content)
+	prefix := string(startRunes[:startCol])
+	suffix := string(endRunes[endCol:])
+	inserted := strings.ReplaceAll(edit.Text, "\r\n", "\n")
+	inserted = strings.ReplaceAll(inserted, "\r", "\n")
+	parts := strings.Split(inserted, "\n")
+
+	updated := make([]linePart, 0, len(lines)-endLine+startLine+len(parts))
+	updated = append(updated, lines[:startLine]...)
+	if len(parts) == 1 {
+		updated = append(updated, linePart{content: prefix + parts[0] + suffix, sep: lines[endLine].sep})
+	} else {
+		style := lineEndingStyle(lines, startLine)
+		updated = append(updated, linePart{content: prefix + parts[0], sep: style})
+		for _, middle := range parts[1 : len(parts)-1] {
+			updated = append(updated, linePart{content: middle, sep: style})
+		}
+		updated = append(updated, linePart{content: parts[len(parts)-1] + suffix, sep: lines[endLine].sep})
+	}
+	updated = append(updated, lines[endLine+1:]...)
+
+	b.text = joinLineParts(updated)
+	b.lines = nil
+	b.dirty = b.text != b.saved
+	return b.dirty, nil
+}
+
+// linePart is one logical line with its exact terminator, so edits preserve
+// CRLF where the file had it without touching lines the edit did not reach.
+type linePart struct {
+	content string
+	sep     string
+}
+
+// splitLineParts parses text into logical lines. Unlike strings.Split, it knows
+// about \r\n: the carriage return belongs to the terminator, not the content.
+func splitLineParts(text string) []linePart {
+	parts := make([]linePart, 0, strings.Count(text, "\n")+1)
+	for {
+		index := strings.IndexByte(text, '\n')
+		if index < 0 {
+			return append(parts, linePart{content: text})
+		}
+		content := text[:index]
+		sep := "\n"
+		if strings.HasSuffix(content, "\r") {
+			content = content[:len(content)-1]
+			sep = "\r\n"
+		}
+		parts = append(parts, linePart{content: content, sep: sep})
+		text = text[index+1:]
+	}
+}
+
+func joinLineParts(parts []linePart) string {
+	var builder strings.Builder
+	for _, part := range parts {
+		builder.WriteString(part.content)
+		builder.WriteString(part.sep)
+	}
+	return builder.String()
+}
+
+// lineEndingStyle picks the terminator for lines created by splitting a line: the
+// split line's own terminator if it has one, else the first terminator in the
+// file, else LF.
+func lineEndingStyle(lines []linePart, at int) string {
+	if lines[at].sep != "" {
+		return lines[at].sep
+	}
+	for _, line := range lines {
+		if line.sep != "" {
+			return line.sep
+		}
+	}
+	return "\n"
+}
+
+func clampLine(line, count int) int {
+	if line < 0 {
+		return 0
+	}
+	if line >= count {
+		return count - 1
+	}
+	return line
+}
+
+func clampColumn(column int, line string) int {
+	if column < 0 {
+		return 0
+	}
+	if length := len([]rune(line)); column > length {
+		return length
+	}
+	return column
+}
+
 // Revert throws the edits away and returns the restored text, so a renderer can
 // repaint without a second read.
 func (b *Buffer) Revert() string {

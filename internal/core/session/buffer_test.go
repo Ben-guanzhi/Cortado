@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	core "gide/internal/editor-core"
+	"gide/internal/viewmodel"
 )
 
 // racingAccess writes through the local disk but runs a hook between the write
@@ -210,6 +211,86 @@ func TestHostDocumentFacade(t *testing.T) {
 	}
 	if host.Document().Path != "" {
 		t.Fatalf("document after close = %+v", host.Document())
+	}
+}
+
+// TestBufferApplyEditUsesRuneColumnsAndClamps pins the edit primitive the GUI
+// writes through (ADR-0019 G9): columns are runes, not bytes, and a position
+// past the line lands at the line end instead of corrupting the buffer.
+func TestBufferApplyEditUsesRuneColumnsAndClamps(t *testing.T) {
+	buffer := NewBuffer(nil)
+	if _, err := buffer.Open(context.Background(), writeDocument(t, "U.txt", "a中b\nsecond\n")); err != nil {
+		t.Fatal(err)
+	}
+	dirty, err := buffer.ApplyEdit(viewmodel.TextEdit{StartLine: 0, StartColumn: 2, EndLine: 0, EndColumn: 2, Text: "X"})
+	if err != nil || !dirty {
+		t.Fatalf("insert = dirty %v err %v", dirty, err)
+	}
+	if got := buffer.Text(); got != "a中Xb\nsecond\n" {
+		t.Fatalf("after insert = %q", got)
+	}
+	if _, err := buffer.ApplyEdit(viewmodel.TextEdit{StartLine: 0, StartColumn: 5, EndLine: 0, EndColumn: 99}); err != nil {
+		t.Fatalf("clamped delete: %v", err)
+	}
+	if got := buffer.Text(); got != "a中Xb\nsecond\n" {
+		t.Fatalf("clamping to line end deleted nothing, got %q", got)
+	}
+	if _, err := buffer.ApplyEdit(viewmodel.TextEdit{StartLine: 0, StartColumn: 1, EndLine: 0, EndColumn: 2}); err != nil {
+		t.Fatalf("delete rune: %v", err)
+	}
+	if got := buffer.Text(); got != "aXb\nsecond\n" {
+		t.Fatalf("after delete = %q", got)
+	}
+}
+
+// TestBufferApplyEditPreservesCRLF pins the line-ending rule: splitting a CRLF
+// line keeps CRLF on both lines, and joining two lines drops the whole CRLF so
+// no stray carriage return is left inside the merged line.
+func TestBufferApplyEditPreservesCRLF(t *testing.T) {
+	buffer := NewBuffer(nil)
+	if _, err := buffer.Open(context.Background(), writeDocument(t, "C.txt", "one\r\ntwo\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	// Enter at the end of line 0.
+	if _, err := buffer.ApplyEdit(viewmodel.TextEdit{StartLine: 0, StartColumn: 3, EndLine: 0, EndColumn: 3, Text: "\n"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := buffer.Text(); got != "one\r\n\r\ntwo\r\n" {
+		t.Fatalf("split = %q", got)
+	}
+	// Backspace at the start of line 2 joins it onto the empty line above.
+	if _, err := buffer.ApplyEdit(viewmodel.TextEdit{StartLine: 1, StartColumn: 0, EndLine: 2, EndColumn: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if got := buffer.Text(); got != "one\r\ntwo\r\n" {
+		t.Fatalf("join = %q", got)
+	}
+	// Replacing across a line break keeps the end line's terminator.
+	if _, err := buffer.ApplyEdit(viewmodel.TextEdit{StartLine: 0, StartColumn: 3, EndLine: 1, EndColumn: 1, Text: "X"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := buffer.Text(); got != "oneXwo\r\n" {
+		t.Fatalf("multiline replace = %q", got)
+	}
+}
+
+func TestBufferApplyEditRequiresAnOpenFileAndTracksDirty(t *testing.T) {
+	buffer := NewBuffer(nil)
+	if _, err := buffer.ApplyEdit(viewmodel.TextEdit{Text: "x"}); !errors.Is(err, ErrNoFile) {
+		t.Fatalf("ApplyEdit without a document = %v", err)
+	}
+	if _, err := buffer.Open(context.Background(), writeDocument(t, "D.txt", "abc\n")); err != nil {
+		t.Fatal(err)
+	}
+	if dirty, err := buffer.ApplyEdit(viewmodel.TextEdit{StartLine: 0, StartColumn: 3, Text: "d"}); err != nil || !dirty {
+		t.Fatalf("insert = dirty %v err %v", dirty, err)
+	}
+	// Deleting the inserted rune restores the saved text, so the buffer is clean.
+	if dirty, err := buffer.ApplyEdit(viewmodel.TextEdit{StartLine: 0, StartColumn: 3, EndLine: 0, EndColumn: 4}); err != nil || dirty {
+		t.Fatalf("restoring delete = dirty %v err %v", dirty, err)
+	}
+	if buffer.Dirty() || buffer.Text() != "abc\n" {
+		t.Fatalf("buffer = %q dirty %v", buffer.Text(), buffer.Dirty())
 	}
 }
 

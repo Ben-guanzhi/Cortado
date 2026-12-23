@@ -21,6 +21,19 @@ func TestClampKeepsCursorVisible(t *testing.T) {
 	}
 }
 
+func TestClampPreservesCaretColumn(t *testing.T) {
+	// Column is adapter-owned and core-echoed; Clamp must keep it (clamped at 0)
+	// so a GUI caret survives the viewport round-trip without the core needing
+	// line lengths (ADR-0019 G9).
+	v := Viewport{FirstLine: 2, Cursor: 4, Rows: 10, Column: 7}.Clamp(50)
+	if v.Column != 7 || v.Cursor != 4 || v.FirstLine != 2 {
+		t.Fatalf("clamped viewport = %+v", v)
+	}
+	if got := (Viewport{Column: -3}).Clamp(50); got.Column != 0 {
+		t.Fatalf("negative column = %d, want 0", got.Column)
+	}
+}
+
 func TestClampBoundsAndEmptyBuffer(t *testing.T) {
 	if got := (Viewport{Cursor: 5, FirstLine: 5, Rows: 10}).Clamp(0); got != (Viewport{}) {
 		t.Fatalf("empty buffer => %+v, want zero", got)

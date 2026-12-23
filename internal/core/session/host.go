@@ -591,6 +591,16 @@ func (h *Host) SetDocumentText(text string) bool {
 	return h.buffer.SetText(text)
 }
 
+// ApplyEdit applies one range replacement to the open document (ADR-0019 G9).
+// It is the GUI's write path: the adapter knows the caret and the key it got,
+// never the whole buffer, so it sends an edit instead of a new text snapshot.
+func (h *Host) ApplyEdit(edit viewmodel.TextEdit) (bool, error) {
+	if h == nil || h.buffer == nil {
+		return false, errors.New("session: nil host")
+	}
+	return h.buffer.ApplyEdit(edit)
+}
+
 // Window projects the open document into [first, first+rows). A path that is not
 // the open document yields the zero Document: a stale window must never paint.
 func (h *Host) Window(path string, first, rows int) viewmodel.Document {
